@@ -1,10 +1,10 @@
 # Mabinogi Trade Manager
 
-v2.6 · 2026년 12월 교역 데이터 기반 Java Swing 데스크톱 애플리케이션입니다. 이전 Swing 소스가 원격 저장소에 남아 있지 않아 기록을 기반으로 독립적으로 재구성했습니다. Spring Boot와 데이터베이스 없이 작동합니다. 인터넷 연결은 교역 데이터 갱신에만 필요합니다.
+v2.7 · 2026년 12월 교역 데이터 기반 Java Swing 데스크톱 애플리케이션입니다. 이전 Swing 소스가 원격 저장소에 남아 있지 않아 기록을 기반으로 독립적으로 재구성했습니다. Spring Boot와 데이터베이스 없이 작동합니다. 인터넷 연결은 교역 데이터 갱신에만 필요합니다.
 
 ## 실행
 
-- Java 17 이상의 데스크톱 런타임 필요 (Java 21 권장).
+- 일반 사용자는 [v2.7 Windows 무설치 ZIP](https://github.com/hw1hwa33/Mabinogi-Trade-Manager/releases/tag/v2.7)을 압축 해제하고 MabiTradeCalc.exe를 실행합니다. 별도 Java 설치 불필요. 소스 직접 실행은 Java 17 이상(21 권장).
 - 기존 Windows 포터블 설치를 갱신할 때는 기존 `app/Mabinogi-Trade-Manager.jar`만 새 JAR로 교체합니다. EXE와 런타임은 그대로 둡니다.
 - 기존 실행 방법: ZIP을 압축 해제한 뒤 `run.bat` 실행.
 - macOS/Linux: 프로젝트 폴더에서 `sh run.sh` 실행.
@@ -23,6 +23,7 @@ JAR에는 2026년 12월 교역 데이터가 포함되어 있습니다.
 - 재료 전량 확보 체크; 해당 교역품의 모든 재료 확보 시 카드가 자동으로 접힙니다. 펼쳐서 체크를 수정할 수 있습니다.
 - 개별 교환 수량을 늘리면 해당 품목의 기존 확보 체크가 초기화됩니다. 수량을 줄일 때는 유지하며, 0으로 바꾸면 체크를 제거합니다.
 - 전체 재료 탭은 교역소별 중복 재료를 합산하고, 확보 체크를 바탕으로 부족 수량을 표시합니다. 검색, 부족 재료 필터, 복사를 지원합니다.
+- 전체 재료 탭의 **여러 주 재료 계획**: 1~26주 범위에서 선택한 교환 수량을 기준으로 1~5티어 재료를 합산하고, 현재 유효한 6티어는 이번 주만 별도 집계합니다. 만료된 6티어는 제외합니다. 확보 체크나 주간 수량을 변경하지 않으며, 계획 재료를 복사해 공유할 수 있습니다.
 - 매주 목요일 오전 7시(한국 시간)에 체크 표시를 초기화합니다. 다음 실행 시 또는 실행 중 주간 경계를 감지할 때 적용됩니다. 설정한 교환 수량은 유지됩니다.
 - 저장 위치: 사용자 홈 디렉터리의 `.mabi-trade-calc/state.properties`.
 - 6티어 데이터의 유효 기간을 표시하고 만료 시 경고합니다. 시작 시 및 실행 중 5분마다 GitHub 데이터 파일을 확인합니다. 실패하면 기존 데이터를 유지합니다.
@@ -73,7 +74,7 @@ Windows용 실행 파일 및 번들 런타임을 만들려면 Windows JDK에서 
 
 ### 자동 포터블 배포 빌더
 
-Windows x64에서 `portable/build-portable.bat`을 실행하면 공식 Eclipse Temurin 21 ZIP의 SHA-256을 검증하고, jlink로 축소 런타임을 구성하며, 내장 런타임으로 393개 테스트를 실행하고, jpackage로 완전한 app-image를 만든 다음 `portable/output/`에 배포용 ZIP을 생성합니다. 다운로드는 제작 시 한 번만 필요합니다. 별도 Java 설치는 없습니다. Windows 실제 실행은 미검증입니다.
+Windows x64에서 `portable/build-portable.bat`을 실행하면 공식 Eclipse Temurin 21 ZIP의 SHA-256을 검증하고, jlink로 축소 런타임을 구성하며, 내장 런타임으로 422개 테스트를 실행하고, jpackage로 완전한 app-image를 만든 다음 `portable/output/`에 배포용 ZIP을 생성합니다. 다운로드는 제작 시 한 번만 필요합니다. 별도 Java 설치는 없습니다. v2.7은 Windows 축소 런타임에서 422개 회귀 검증을 통과했습니다.
 
 ## v2.5 적응형 UI
 
@@ -106,7 +107,7 @@ Swing 컴포넌트를 다시 생성하지 않고 창의 논리 폭에 맞춰 기
 - `CSVDataProvider / TradeItem`: CSV 파싱·검증 및 데이터 모델.
 - `StateManager`: 계획 수량, 체크 상태, 합산 계산, 주간 초기화, 상태 저장.
 - `TabContentPanel`: 교역소별 카드 및 재료 체크리스트.
-- `MaterialSummaryPanel`: 집계표, 검색, 복사.
+- `MaterialSummaryPanel / MaterialPlanPanel`: 집계표, 검색, 복사, 여러 주 재료 준비 계획.
 - `AppTest`: 데이터 검증, 계산, 저장, 주간·월별 경계 및 Swing 컴포넌트 동작 테스트.
 
 ## 테스트 환경

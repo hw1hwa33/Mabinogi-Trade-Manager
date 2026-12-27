@@ -92,9 +92,23 @@ public final class AppTest {
             check(state.totals().size()==56,"56 종류 합산");
             check(total(state,"월광 여울 이삭빵 박스").required()==4,"중복 재료 2+2 합산");
             check(state.checkedLines()==0&&state.totalLines()==57,"초기 체크");
+            var plan26=state.planTotals(26);
+            check(plan26.size()==56,"26주 계획 재료 종류");
+            var shrimpPlan=plan26.stream().filter(m->m.name().equals("새우 조련 미끼")).findFirst().orElseThrow();
+            check(shrimpPlan.fixed()==2600 && shrimpPlan.monthly()==0 && shrimpPlan.total()==2600,"1~5티어 26배");
+            var breadPlan=plan26.stream().filter(m->m.name().equals("월광 여울 이삭빵 박스")).findFirst().orElseThrow();
+            check(breadPlan.fixed()==0&&breadPlan.monthly()==4&&breadPlan.total()==4,"6티어 중복 재료 이번 주만");
+            check(state.planTotals(1).stream().allMatch(m->m.total()==total(state,m.name()).required()),"1주 계획 총량 일치");
+            check(MaterialPlanPanel.planText(26,plan26).contains("새우 조련 미끼 2600개"),"계획 복사 내용");
+            check(MaterialPlanPanel.planText(26,plan26).contains("월광 여울 이삭빵 박스 4개"),"6티어 복사 수량");
+            for(int invalid: new int[]{0,27}) {
+                try { state.planTotals(invalid); throw new AssertionError("잘못된 주 입력"); }
+                catch(IllegalArgumentException expected){checks++;}
+            }
             TradeItem kalida=items.stream().filter(i->i.name().equals("호박 보석 조각")).findFirst().orElseThrow();
             TradeItem.Material bread=kalida.materials().get(0);
             state.setChecked(kalida,bread,true);
+            check(state.planTotals(26).equals(plan26),"계획은 주간 확보 체크와 독립");
             check(total(state,bread.name()).acquired()==2&&total(state,bread.name()).remaining()==2,"체크한 재료만 확보");
             for(TradeItem.Material m:kalida.materials())state.setChecked(kalida,m,true);
             check(state.complete(kalida),"재료 전체 확보 시 품목 완료");
@@ -119,8 +133,10 @@ public final class AppTest {
             check(loaded.rotationIsCurrent(kalida),"12월 데이터 유효");
             clock.now=Instant.parse("2027-01-06T22:00:00Z");
             check(!loaded.rotationIsCurrent(kalida),"1월 첫 목요일 데이터 만료");
+            check(loaded.planTotals(26).stream().allMatch(m->m.monthly()==0),"만료 6티어 계획 제외");
             loaded.setAllTargets(false);
             check(loaded.exchangeTotal()==0&&loaded.totals().isEmpty(),"전체 제외");
+            check(loaded.planTotals(26).isEmpty(),"계획 전체 제외");
             loaded.setAllTargets(true);
             check(loaded.exchangeTotal()==253,"전체 최대 수량");
 
@@ -268,6 +284,22 @@ public final class AppTest {
                     summary.doClick();layoutTree(panel);
                     JTable table=descendants(panel,JTable.class).get(0);
                     check(table.getRowCount()==56,"전체 재료 탭 표시");
+                    JButton planButton=descendants(panel,JButton.class).stream().filter(b->"여러 주 재료 계획".equals(b.getText())).findFirst().orElseThrow();
+                    check(visibleWithin(planButton,panel)&&planButton.getWidth()>=planButton.getPreferredSize().width,"계획 버튼 표시");
+                    var planPanel=new MaterialPlanPanel(uiState);
+                    planPanel.setSize(planPanel.getPreferredSize());layoutTree(planPanel);
+                    var weeks=descendants(planPanel,JSpinner.class).get(0);
+                    weeks.setValue(26);
+                    JTable planTable=descendants(planPanel,JTable.class).get(0);
+                    check(planTable.getRowCount()==56,"계획 표 56종");
+                    int planRow=java.util.stream.IntStream.range(0,planTable.getRowCount()).filter(r->"새우 조련 미끼".equals(planTable.getValueAt(r,0))).findFirst().orElseThrow();
+                    check((Integer)planTable.getValueAt(planRow,1)==2600,"스피너 26주 표 갱신");
+                    check(uiState.exchangeTotal()==253,"계획 UI 주간 수량 변경 없음");
+                    if(System.getProperty("previewPlanPath")!=null){
+                        BufferedImage img=new BufferedImage(planPanel.getWidth(),planPanel.getHeight(),BufferedImage.TYPE_INT_RGB);
+                        Graphics2D g=img.createGraphics();planPanel.printAll(g);g.dispose();
+                        try{ImageIO.write(img,"png",Path.of(System.getProperty("previewPlanPath")).toFile());}catch(IOException e){throw new UncheckedIOException(e);}
+                    }
                     panel.setSize(600,520); layoutTree(panel);
                     check(table.getRowCount()==56 && table.getColumnModel().getColumn(0).getWidth()>=180,
                             "좁은 화면에서 집계표 유지");

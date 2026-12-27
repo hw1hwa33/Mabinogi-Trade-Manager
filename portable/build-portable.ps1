@@ -6,7 +6,7 @@ $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $appName = 'MabiTradeCalc'
-$version = '2.6.1'
+$version = '2.7'
 $api = 'https://api.adoptium.net/v3/assets/latest/21/hotspot?architecture=x64&image_type=jdk&os=windows&vendor=eclipse'
 $payload = Join-Path $PSScriptRoot 'payload'
 $jar = Join-Path $payload 'Mabinogi-Trade-Manager.jar'
@@ -135,6 +135,7 @@ Eclipse Temurin은 GNU GPL v2 with Classpath Exception에 따라 제공됩니다
         releasePage = $releaseUrl; modules = $modules
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $appDir 'runtime-provenance.json') -Encoding UTF8
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'payload\preview.png') -Destination (Join-Path $appDir 'preview.png')
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'payload\preview-plan.png') -Destination (Join-Path $appDir 'preview-plan.png')
 
     Write-Host '[6/6] Creating the shareable ZIP...'
     Add-Type -AssemblyName System.IO.Compression.FileSystem

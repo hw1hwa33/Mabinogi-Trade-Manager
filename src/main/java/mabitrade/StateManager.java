@@ -97,6 +97,24 @@ public final class StateManager {
         return sums.entrySet().stream().map(e -> new MaterialTotal(e.getKey(),e.getValue()[0],e.getValue()[1])).toList();
     }
 
+    // A long-term purchase plan is read-only and intentionally independent of weekly checks.
+    public record PlanMaterial(String name, int fixed, int monthly) {
+        public int total() { return fixed + monthly; }
+    }
+    public List<PlanMaterial> planTotals(int weeks) {
+        if (weeks < 1 || weeks > 26) throw new IllegalArgumentException("weeks must be 1..26");
+        Map<String,int[]> sums = new TreeMap<>(java.text.Collator.getInstance(Locale.KOREAN));
+        for (TradeItem item : items) {
+            if (target(item) == 0 || (item.tier() == 6 && !rotationIsCurrent(item))) continue;
+            boolean monthly = item.tier()==6;
+            for (TradeItem.Material material : item.materials()) {
+                int[] values = sums.computeIfAbsent(material.name(), k -> new int[2]);
+                values[monthly ? 1 : 0] += target(item) * material.quantity() * (monthly ? 1 : weeks);
+            }
+        }
+        return sums.entrySet().stream().map(e -> new PlanMaterial(e.getKey(), e.getValue()[0], e.getValue()[1])).toList();
+    }
+
     private static String key(TradeItem i, TradeItem.Material m) { return i.id()+"|"+m.name(); }
     private static String encoded(String s) {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(s.getBytes(StandardCharsets.UTF_8));

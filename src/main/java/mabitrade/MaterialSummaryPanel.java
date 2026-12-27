@@ -21,7 +21,13 @@ final class MaterialSummaryPanel extends JPanel {
 
     MaterialSummaryPanel(StateManager state){
         super(new BorderLayout(0,12));this.state=state;setBackground(Style.BG);
-        labels.add(Style.label("전체 필요 재료",20,true,Style.INK),BorderLayout.NORTH);
+        JPanel titleRow = Style.panel(new BorderLayout(8, 0), Style.BG);
+        titleRow.add(Style.label("전체 필요 재료",20,true,Style.INK), BorderLayout.WEST);
+        JButton plan = Style.button("여러 주 재료 계획", false);
+        plan.addActionListener(e -> JOptionPane.showMessageDialog(this, new MaterialPlanPanel(state),
+                "여러 주 재료 계획", JOptionPane.PLAIN_MESSAGE));
+        titleRow.add(plan, BorderLayout.EAST);
+        labels.add(titleRow, BorderLayout.NORTH);
         labels.add(Style.label("선택한 교환 수량을 기준으로 합산합니다.",12,false,Style.MUTED),BorderLayout.SOUTH);
         heading.add(labels,BorderLayout.WEST);
         filters.add(remainingOnly);filters.add(Style.label("검색",12,false,Style.MUTED));
