@@ -1,0 +1,7 @@
+build/
+dist/
+*.class
+*.iml
+.idea/
+.DS_Store
+package/
