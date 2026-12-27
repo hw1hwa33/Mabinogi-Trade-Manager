@@ -18,17 +18,13 @@ final class MaterialSummaryPanel extends JPanel {
     private final TableRowSorter<MaterialModel> sorter=new TableRowSorter<>(model);
     private final JCheckBox remainingOnly=Style.check("미확보 재료만");
     private final JTextField search=new JTextField(15);
+    private final JLabel summaryTitle=Style.label("전체 필요 재료",20,true,Style.INK);
+    private final JLabel description=Style.label("선택한 교환 수량을 기준으로 합산합니다.",12,false,Style.MUTED);
 
     MaterialSummaryPanel(StateManager state){
         super(new BorderLayout(0,12));this.state=state;setBackground(Style.BG);
-        JPanel titleRow = Style.panel(new BorderLayout(8, 0), Style.BG);
-        titleRow.add(Style.label("전체 필요 재료",20,true,Style.INK), BorderLayout.WEST);
-        JButton plan = Style.button("여러 주 재료 계획", false);
-        plan.addActionListener(e -> JOptionPane.showMessageDialog(this, new MaterialPlanPanel(state),
-                "여러 주 재료 계획", JOptionPane.PLAIN_MESSAGE));
-        titleRow.add(plan, BorderLayout.EAST);
-        labels.add(titleRow, BorderLayout.NORTH);
-        labels.add(Style.label("선택한 교환 수량을 기준으로 합산합니다.",12,false,Style.MUTED),BorderLayout.SOUTH);
+        labels.add(summaryTitle,BorderLayout.NORTH);
+        labels.add(description,BorderLayout.SOUTH);
         heading.add(labels,BorderLayout.WEST);
         filters.add(remainingOnly);filters.add(Style.label("검색",12,false,Style.MUTED));
         search.setFont(Style.font(13,false));filters.add(search);
@@ -85,7 +81,11 @@ final class MaterialSummaryPanel extends JPanel {
         search.setColumns(compact ? 10 : 15);
     }
 
-    void refresh(){model.rows=state.totals();model.fireTableDataChanged();filter();}
+    void refresh(){
+        summaryTitle.setText(state.planning()?state.preparationWeeks()+"주 준비 재료":"전체 필요 재료");
+        description.setText(state.planning()?"1~5티어 "+state.preparationWeeks()+"주 · 6티어 이번 주만":"선택한 교환 수량을 기준으로 합산합니다.");
+        model.rows=state.totals();model.fireTableDataChanged();filter();
+    }
     private void filter(){
         String q=search.getText().trim().toLowerCase(Locale.ROOT);
         sorter.setRowFilter(new RowFilter<>(){

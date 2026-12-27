@@ -14,6 +14,9 @@ public final class StateManager {
     private final Clock clock;
     private final Map<String,Integer> targets = new HashMap<>();
     private final Set<String> checked = new HashSet<>();
+    private final Map<String,Integer> planAcquired = new HashMap<>();
+    private int preparationWeeks = 1;
+     private boolean autoWeeklyReset;
     private LocalDate week;
     private String loadWarning = "";
 
@@ -50,10 +53,26 @@ public final class StateManager {
         LocalDate current = currentWeek(clock.instant());
         if (week.equals(current)) return false;
         week = current;
-        checked.clear();
+        // Long-term preparation is never reset on weekly boundaries.
+        if (autoWeeklyReset) checked.clear();
         return true;
     }
 
+    public boolean autoWeeklyReset() { return autoWeeklyReset; }
+    public void setAutoWeeklyReset(boolean enabled) { refreshWeek(); autoWeeklyReset=enabled; }
+    public int preparationWeeks() { return preparationWeeks; }
+    public boolean planning() { return preparationWeeks > 1; }
+    public void setPreparationWeeks(int weeks) {
+        if (weeks < 1 || weeks > 26) throw new IllegalArgumentException("weeks must be 1..26");
+        refreshWeek();
+        preparationWeeks = weeks;
+    }
+     public int plannedExchange(TradeItem i) {
+        if (!planning()) return target(i);
+        if (i.tier()==6) return rotationIsCurrent(i) ? target(i) : 0;
+        return target(i) * preparationWeeks;
+    }
+    public int required(TradeItem i, TradeItem.Material m) { return plannedExchange(i)*m.quantity(); }
     public int target(TradeItem i) { return targets.get(i.id()); }
     public void setTarget(TradeItem i, int quantity) {
         refreshWeek();
@@ -61,58 +80,50 @@ public final class StateManager {
         int previous = target(i);
         targets.put(i.id(), value);
         // If requirements grow or are entirely deselected, old completion is no longer reliable.
-        if (value > previous || value == 0) for (TradeItem.Material m : i.materials()) checked.remove(key(i,m));
+        if (value > previous || value == 0) for (TradeItem.Material m : i.materials()) {
+            checked.remove(key(i,m));
+            if (value==0) planAcquired.remove(key(i,m));
+        }
     }
     public boolean checked(TradeItem i, TradeItem.Material m) {
-        return checked.contains(key(i,m));
+        return plannedExchange(i)>0 && (planning() ? acquired(i,m)>=required(i,m) : checked.contains(key(i,m)));
     }
     public void setChecked(TradeItem i, TradeItem.Material m, boolean done) {
         refreshWeek();
-        if (done && target(i)>0) checked.add(key(i,m)); else checked.remove(key(i,m));
+        if (planning()) {
+            if (done && plannedExchange(i)>0) planAcquired.merge(key(i,m),required(i,m),Math::max);
+            else planAcquired.remove(key(i,m));
+        } else if (done && plannedExchange(i)>0) checked.add(key(i,m)); else checked.remove(key(i,m));
+    }
+    public int acquired(TradeItem i,TradeItem.Material m) {
+        return planning() ? Math.min(required(i,m),planAcquired.getOrDefault(key(i,m),0))
+                          : checked.contains(key(i,m)) ? required(i,m) : 0;
     }
     public boolean complete(TradeItem i) {
-        return target(i)>0 && i.materials().stream().allMatch(m -> checked(i,m));
+        return plannedExchange(i)>0 && i.materials().stream().allMatch(m -> checked(i,m));
     }
-    public void resetChecks() { checked.clear(); week=currentWeek(clock.instant()); }
+    public void resetChecks() { refreshWeek(); if(planning()) planAcquired.clear(); else checked.clear(); }
     public void setAllTargets(boolean max) {
         for (TradeItem item : items) setTarget(item, max ? item.weeklyLimit() : 0);
     }
-    public int exchangeTotal() { return items.stream().mapToInt(this::target).sum(); }
+    public int exchangeTotal() { return items.stream().mapToInt(this::plannedExchange).sum(); }
     public int checkedLines() {
         return items.stream().mapToInt(i -> (int)i.materials().stream().filter(m -> checked(i,m)).count()).sum();
     }
-    public int totalLines() { return items.stream().filter(i->target(i)>0).mapToInt(i->i.materials().size()).sum(); }
+    public int totalLines() { return items.stream().filter(i->plannedExchange(i)>0).mapToInt(i->i.materials().size()).sum(); }
 
     public record MaterialTotal(String name, int required, int acquired) {
         public int remaining(){return required-acquired;}
     }
     public List<MaterialTotal> totals() {
         Map<String,int[]> sums = new TreeMap<>(java.text.Collator.getInstance(Locale.KOREAN));
-        for (TradeItem i : items) if (target(i)>0) for (TradeItem.Material m : i.materials()) {
-            int quantity = target(i)*m.quantity();
+        for (TradeItem i : items) if (plannedExchange(i)>0) for (TradeItem.Material m : i.materials()) {
+            int quantity = required(i,m);
             int[] values = sums.computeIfAbsent(m.name(), k -> new int[2]);
             values[0] += quantity;
-            if (checked(i,m)) values[1] += quantity;
+            values[1] += acquired(i,m);
         }
         return sums.entrySet().stream().map(e -> new MaterialTotal(e.getKey(),e.getValue()[0],e.getValue()[1])).toList();
-    }
-
-    // A long-term purchase plan is read-only and intentionally independent of weekly checks.
-    public record PlanMaterial(String name, int fixed, int monthly) {
-        public int total() { return fixed + monthly; }
-    }
-    public List<PlanMaterial> planTotals(int weeks) {
-        if (weeks < 1 || weeks > 26) throw new IllegalArgumentException("weeks must be 1..26");
-        Map<String,int[]> sums = new TreeMap<>(java.text.Collator.getInstance(Locale.KOREAN));
-        for (TradeItem item : items) {
-            if (target(item) == 0 || (item.tier() == 6 && !rotationIsCurrent(item))) continue;
-            boolean monthly = item.tier()==6;
-            for (TradeItem.Material material : item.materials()) {
-                int[] values = sums.computeIfAbsent(material.name(), k -> new int[2]);
-                values[monthly ? 1 : 0] += target(item) * material.quantity() * (monthly ? 1 : weeks);
-            }
-        }
-        return sums.entrySet().stream().map(e -> new PlanMaterial(e.getKey(), e.getValue()[0], e.getValue()[1])).toList();
     }
 
     private static String key(TradeItem i, TradeItem.Material m) { return i.id()+"|"+m.name(); }
@@ -125,30 +136,49 @@ public final class StateManager {
         Properties p = new Properties();
         try (InputStream in = Files.newInputStream(file)) {
             p.load(in);
-            boolean sameWeek = week.toString().equals(p.getProperty("week"));
-            for (TradeItem item : items) {
+            autoWeeklyReset="true".equals(p.getProperty("autoWeeklyReset"));
+            boolean keepWeekly=!autoWeeklyReset||week.toString().equals(p.getProperty("week"));
+            preparationWeeks = parseWeeks(p.getProperty("preparationWeeks","1"));
+             for (TradeItem item : items) {
                 String saved = p.getProperty("target." + encoded(item.id()), Integer.toString(item.weeklyLimit()));
                 try {
                     setTarget(item, Integer.parseInt(saved));
                 } catch (NumberFormatException e) {
                     loadWarning = "일부 저장 수량을 기본값으로 복원했습니다.";
                 }
-                if (sameWeek && target(item)>0) for (TradeItem.Material m : item.materials())
-                    if ("true".equals(p.getProperty("check."+encoded(key(item,m))))) checked.add(key(item,m));
+                if (target(item)>0) for (TradeItem.Material m : item.materials()) {
+                    if (keepWeekly && "true".equals(p.getProperty("check."+encoded(key(item,m))))) checked.add(key(item,m));
+                    try {
+                        int amount = Integer.parseInt(p.getProperty("planAcquired."+encoded(key(item,m)),"0"));
+                        int maximum=item.weeklyLimit()*m.quantity()*(item.tier()==6?1:26);
+                        if(amount>0&&amount<=maximum) planAcquired.put(key(item,m),amount);
+                    } catch(NumberFormatException ignored) {}
+                }
             }
         } catch (IOException | IllegalArgumentException e) {
             loadWarning = "저장 상태를 읽지 못해 기본값으로 시작합니다.";
             checked.clear();
+            planAcquired.clear();
+            preparationWeeks=1;
+            autoWeeklyReset=false;
             items.forEach(item -> targets.put(item.id(), item.weeklyLimit()));
         }
+    }
+    private static int parseWeeks(String value) {
+        try { return Math.max(1,Math.min(26,Integer.parseInt(value))); }
+        catch (NumberFormatException ignored) { return 1; }
     }
     public void save() throws IOException {
         Properties p = new Properties();
         p.setProperty("week",week.toString());
-        for (TradeItem item : items) {
+        p.setProperty("autoWeeklyReset",Boolean.toString(autoWeeklyReset));
+        p.setProperty("preparationWeeks",Integer.toString(preparationWeeks));
+         for (TradeItem item : items) {
             p.setProperty("target."+encoded(item.id()),Integer.toString(target(item)));
-            for (TradeItem.Material m : item.materials())
-                if (checked(item,m)) p.setProperty("check."+encoded(key(item,m)),"true");
+            for (TradeItem.Material m : item.materials()) {
+                if (checked.contains(key(item,m))) p.setProperty("check."+encoded(key(item,m)),"true");
+                if (planAcquired.containsKey(key(item,m))) p.setProperty("planAcquired."+encoded(key(item,m)),Integer.toString(planAcquired.get(key(item,m))));
+            }
         }
         Path absolute = file.toAbsolutePath();
         Path dir = absolute.getParent();
@@ -165,12 +195,18 @@ public final class StateManager {
         refreshWeek();
         StateManager updated = new StateManager(fresh, file, clock);
         updated.checked.clear();
-        for (TradeItem item : fresh) {
+        updated.planAcquired.clear();
+        updated.autoWeeklyReset=autoWeeklyReset;
+        updated.preparationWeeks=preparationWeeks;
+         for (TradeItem item : fresh) {
             TradeItem prior = items.stream().filter(i -> i.region().equals(item.region()) && i.tier()==item.tier()).findFirst().orElseThrow();
             if (prior.name().equals(item.name()) && prior.materials().equals(item.materials()) && prior.weeklyLimit()==item.weeklyLimit()) {
                 updated.setTarget(item,target(prior));
-                for (TradeItem.Material material : item.materials())
-                    if (checked(prior,material)) updated.setChecked(item,material,true);
+                for (TradeItem.Material material : item.materials()) {
+                    if (checked.contains(key(prior,material))) updated.checked.add(key(item,material));
+                    if (planAcquired.containsKey(key(prior,material)))
+                        updated.planAcquired.put(key(item,material),planAcquired.get(key(prior,material)));
+                }
             } else updated.setTarget(item,item.weeklyLimit());
         }
         updated.save();

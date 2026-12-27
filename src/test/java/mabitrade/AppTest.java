@@ -92,23 +92,9 @@ public final class AppTest {
             check(state.totals().size()==56,"56 종류 합산");
             check(total(state,"월광 여울 이삭빵 박스").required()==4,"중복 재료 2+2 합산");
             check(state.checkedLines()==0&&state.totalLines()==57,"초기 체크");
-            var plan26=state.planTotals(26);
-            check(plan26.size()==56,"26주 계획 재료 종류");
-            var shrimpPlan=plan26.stream().filter(m->m.name().equals("새우 조련 미끼")).findFirst().orElseThrow();
-            check(shrimpPlan.fixed()==2600 && shrimpPlan.monthly()==0 && shrimpPlan.total()==2600,"1~5티어 26배");
-            var breadPlan=plan26.stream().filter(m->m.name().equals("월광 여울 이삭빵 박스")).findFirst().orElseThrow();
-            check(breadPlan.fixed()==0&&breadPlan.monthly()==4&&breadPlan.total()==4,"6티어 중복 재료 이번 주만");
-            check(state.planTotals(1).stream().allMatch(m->m.total()==total(state,m.name()).required()),"1주 계획 총량 일치");
-            check(MaterialPlanPanel.planText(26,plan26).contains("새우 조련 미끼 2600개"),"계획 복사 내용");
-            check(MaterialPlanPanel.planText(26,plan26).contains("월광 여울 이삭빵 박스 4개"),"6티어 복사 수량");
-            for(int invalid: new int[]{0,27}) {
-                try { state.planTotals(invalid); throw new AssertionError("잘못된 주 입력"); }
-                catch(IllegalArgumentException expected){checks++;}
-            }
             TradeItem kalida=items.stream().filter(i->i.name().equals("호박 보석 조각")).findFirst().orElseThrow();
             TradeItem.Material bread=kalida.materials().get(0);
             state.setChecked(kalida,bread,true);
-            check(state.planTotals(26).equals(plan26),"계획은 주간 확보 체크와 독립");
             check(total(state,bread.name()).acquired()==2&&total(state,bread.name()).remaining()==2,"체크한 재료만 확보");
             for(TradeItem.Material m:kalida.materials())state.setChecked(kalida,m,true);
             check(state.complete(kalida),"재료 전체 확보 시 품목 완료");
@@ -127,18 +113,82 @@ public final class AppTest {
             clock.now=Instant.parse("2026-12-30T21:59:59Z");
             check(!loaded.refreshWeek(),"목요일 06:59:59 이전 유지");
             clock.now=Instant.parse("2026-12-30T22:00:00Z");
-            check(loaded.refreshWeek()&&!loaded.checked(kalida,bread)&&loaded.target(kalida)==1,"목요일 07:00 체크만 초기화");
+            check(loaded.refreshWeek()&&loaded.checked(kalida,bread)&&loaded.target(kalida)==1,"목요일 07:00에도 체크 보존");
             check(StateManager.currentWeek(Instant.parse("2026-12-23T21:59:59Z")).equals(LocalDate.of(2026,12,17)),"reset 전 날짜");
             check(StateManager.currentWeek(Instant.parse("2026-12-23T22:00:00Z")).equals(LocalDate.of(2026,12,24)),"reset 후 날짜");
             check(loaded.rotationIsCurrent(kalida),"12월 데이터 유효");
             clock.now=Instant.parse("2027-01-06T22:00:00Z");
             check(!loaded.rotationIsCurrent(kalida),"1월 첫 목요일 데이터 만료");
-            check(loaded.planTotals(26).stream().allMatch(m->m.monthly()==0),"만료 6티어 계획 제외");
             loaded.setAllTargets(false);
             check(loaded.exchangeTotal()==0&&loaded.totals().isEmpty(),"전체 제외");
-            check(loaded.planTotals(26).isEmpty(),"계획 전체 제외");
             loaded.setAllTargets(true);
             check(loaded.exchangeTotal()==253,"전체 최대 수량");
+
+            // Manual reset in both modes, including across shutdown and weekly boundaries.
+            Path planFile=dir.resolve("plan-state.properties");
+            MutableClock planClock=new MutableClock(Instant.parse("2026-12-27T04:00:00Z"));
+            StateManager prepared=new StateManager(items,planFile,planClock);
+            TradeItem.Material shrimpMaterial=first.materials().get(0);
+            prepared.setChecked(first,shrimpMaterial,true);
+            prepared.setPreparationWeeks(26);
+            check(prepared.totals().size()==56&&prepared.exchangeTotal()==6353,"26주 계획 합계");
+            check(total(prepared,"새우 조련 미끼").required()==2600&&total(prepared,"새우 조련 미끼").acquired()==0,"26주 배수와 별도 체크");
+            check(total(prepared,bread.name()).required()==4,"6티어 이번 주 중복 합산");
+            prepared.setChecked(first,shrimpMaterial,true);
+            prepared.setChecked(kalida,bread,true);
+            check(total(prepared,shrimpMaterial.name()).acquired()==2600,"26주 확보 전량");
+            prepared.save();
+            planClock.now=Instant.parse("2026-12-30T22:00:00Z");
+            check(prepared.refreshWeek()&&prepared.checked(first,shrimpMaterial)&&prepared.checked(kalida,bread),"주간 전환에도 준비 상태 유지");
+            prepared=new StateManager(items,planFile,planClock);
+            check(prepared.preparationWeeks()==26&&prepared.checked(first,shrimpMaterial)&&prepared.checked(kalida,bread),"재실행하며 주차와 체크 보존");
+            prepared.setPreparationWeeks(1);
+            check(prepared.checked(first,shrimpMaterial)&&total(prepared,shrimpMaterial.name()).acquired()==100,"주간 체크도 날짜 변경 시 보존");
+            prepared.resetChecks();
+            check(!prepared.checked(first,shrimpMaterial),"주간 수동 초기화");
+            prepared.setPreparationWeeks(26);
+            check(prepared.checked(first,shrimpMaterial),"주간 초기화는 준비 모드와 독립");
+            prepared.setPreparationWeeks(25);check(prepared.checked(first,shrimpMaterial),"주차 감소 시 체크 보존");
+            prepared.setPreparationWeeks(26);check(prepared.checked(first,shrimpMaterial)&&prepared.checked(kalida,bread),"이미 확보한 수량 범위에서 주차 변경해도 체크 유지");
+            prepared.setPreparationWeeks(10);
+            prepared.setChecked(first,shrimpMaterial,false);
+            prepared.setChecked(first,shrimpMaterial,true);
+            prepared.setPreparationWeeks(26);
+            check(!prepared.checked(first,shrimpMaterial)&&total(prepared,shrimpMaterial.name()).acquired()==1000&&total(prepared,shrimpMaterial.name()).remaining()==1600,"계획 수량 증가 시 확보량 보존하고 부족분만 계산");
+            prepared.setChecked(first,shrimpMaterial,true);
+            prepared.resetChecks();
+            check(prepared.checkedLines()==0,"준비 모드 수동 초기화");
+            for(int invalid:new int[]{0,27}){
+               try{prepared.setPreparationWeeks(invalid);throw new AssertionError("잘못된 주차");}
+               catch(IllegalArgumentException expected){checks++;}
+            }
+            planClock.now=Instant.parse("2027-01-06T22:00:00Z");
+            check(prepared.totals().size()==48&&prepared.plannedExchange(kalida)==0,"만료 6티어 제외");
+            prepared.setAllTargets(false);
+            check(prepared.totals().isEmpty(),"준비 전체 제외");
+            Path autoFile=dir.resolve("auto-state.properties");
+            MutableClock autoClock=new MutableClock(Instant.parse("2026-12-27T04:00:00Z"));
+            StateManager autoState=new StateManager(items,autoFile,autoClock);
+            check(!autoState.autoWeeklyReset(),"기본 자동 초기화 비활성");
+            autoState.setAutoWeeklyReset(true);
+            autoState.setChecked(first,shrimpMaterial,true);
+            autoState.setPreparationWeeks(26);
+            autoState.setChecked(first,shrimpMaterial,true);
+            autoState.save();
+            autoClock.now=Instant.parse("2026-12-30T22:00:00Z");
+            check(autoState.refreshWeek()&&autoState.checked(first,shrimpMaterial),"자동 초기화 ON도 준비 체크 유지");
+            autoState.setPreparationWeeks(1);
+            check(!autoState.checked(first,shrimpMaterial),"자동 초기화 ON 주간 체크 지움");
+            autoState=new StateManager(items,autoFile,autoClock);
+            check(autoState.autoWeeklyReset()&&autoState.preparationWeeks()==26&&autoState.checked(first,shrimpMaterial),"재실행 자동 설정 및 준비 체크 유지");
+            autoState.setPreparationWeeks(1);
+            check(!autoState.checked(first,shrimpMaterial),"재실행 주간 자동 초기화");
+            autoState.setAutoWeeklyReset(false);
+            autoState.setChecked(first,shrimpMaterial,true);
+            autoState.save();
+            autoClock.now=Instant.parse("2027-01-06T22:00:00Z");
+            autoState=new StateManager(items,autoFile,autoClock);
+            check(!autoState.autoWeeklyReset()&&autoState.checked(first,shrimpMaterial),"OFF 설정 저장 및 주간 체크 유지");
 
             // Monthly remote data uses a full validated CSV and never overwrites the bundled copy.
             String originalCsv;
@@ -192,7 +242,11 @@ public final class AppTest {
                     List<JLabel> imageLabels=descendants(panel,JLabel.class).stream().filter(l->"trade-icon".equals(l.getName())).toList();
                     check(imageLabels.size()==24&&imageLabels.stream().allMatch(l->l.getIcon()!=null&&l.getIcon().getIconWidth()==46),"24개 교역품 카드에 이미지 표시");
                     List<JCheckBox> boxes=descendants(panel,JCheckBox.class);
-                    check(boxes.size()==58,"24종의 57 재료 체크 + 재료 필터");
+                    check(boxes.size()==59,"24종의 57 재료 체크 + 재료 필터 + 자동 초기화");
+                    JCheckBox auto=boxes.stream().filter(b->"auto-weekly-reset".equals(b.getName())).findFirst().orElseThrow();
+                    check(!auto.isSelected()&&!uiState.autoWeeklyReset(),"기본 자동 초기화 OFF");
+                    auto.doClick();check(uiState.autoWeeklyReset(),"자동 초기화 ON UI");
+                    auto.doClick();check(!uiState.autoWeeklyReset(),"자동 초기화 OFF UI");
                     List<JCheckBox> shrimp=boxes.stream().filter(b->"새우 조련 미끼".equals(b.getText())).toList();
                     check(shrimp.size()==1,"카루 숲 체크박스 표시");
                     shrimp.get(0).doClick();
@@ -201,7 +255,7 @@ public final class AppTest {
                     sil.get(0).doClick();
                     check(uiState.complete(items.get(0)),"UI 전체 재료 체크로 품목 완료");
                     check(!sil.get(0).getParent().getParent().isVisible(),"완료 카드의 재료 패널 자동 접힘");
-                    JSpinner spinner=descendants(panel,JSpinner.class).get(0);
+                    JSpinner spinner=descendants(panel,JSpinner.class).stream().filter(sp->"weekly-target".equals(sp.getName())).findFirst().orElseThrow();
                     spinner.setValue(20);
                     check(uiState.target(items.get(0))==20,"UI 스피너로 계획 수량 변경");
                     spinner.setValue(25);
@@ -258,7 +312,7 @@ public final class AppTest {
                             }
                         }
                         JLabel resetLabel = descendants(panel,JLabel.class).stream()
-                                .filter(l -> l.getText().startsWith("다음 주간 초기화")).findFirst().orElseThrow();
+                                .filter(l -> l.getText().startsWith("게임 주간 초기화")).findFirst().orElseThrow();
                         check(resetLabel.getWidth() >= resetLabel.getPreferredSize().width,
                                 width + "px 주간 초기화 날짜 표시");
                         for (String buttonText : List.of("전체 최대 수량", "전체 제외", "주간 체크 초기화")) {
@@ -284,22 +338,24 @@ public final class AppTest {
                     summary.doClick();layoutTree(panel);
                     JTable table=descendants(panel,JTable.class).get(0);
                     check(table.getRowCount()==56,"전체 재료 탭 표시");
-                    JButton planButton=descendants(panel,JButton.class).stream().filter(b->"여러 주 재료 계획".equals(b.getText())).findFirst().orElseThrow();
-                    check(visibleWithin(planButton,panel)&&planButton.getWidth()>=planButton.getPreferredSize().width,"계획 버튼 표시");
-                    var planPanel=new MaterialPlanPanel(uiState);
-                    planPanel.setSize(planPanel.getPreferredSize());layoutTree(planPanel);
-                    var weeks=descendants(planPanel,JSpinner.class).get(0);
+                    JSpinner weeks=descendants(panel,JSpinner.class).stream().filter(sp->"preparation-weeks".equals(sp.getName())).findFirst().orElseThrow();
+                    weeks.setValue(26);layoutTree(panel);
+                    check(uiState.planning()&&uiState.preparationWeeks()==26,"계획 모드 전환");
+                    int planRow=java.util.stream.IntStream.range(0,table.getRowCount()).filter(r->"새우 조련 미끼".equals(table.getValueAt(r,0))).findFirst().orElseThrow();
+                    check((Integer)table.getValueAt(planRow,1)==2600,"26주 전체 재료 갱신");
+                    check(uiState.exchangeTotal()==6353,"26주 교환량과 6티어 이번 주");
+                    renderPreview(panel,"previewPlanPath");
+                    firstNav.doClick();layoutTree(panel);
+                    JLabel req=descendants(panel,JLabel.class).stream().filter(l->"required-새우 조련 미끼".equals(l.getName())).findFirst().orElseThrow();
+                    check("2600개".equals(req.getText()),"개별 교역 카드 26주 수량");
+                    shrimp.get(0).doClick();
+                    check(total(uiState,"새우 조련 미끼").acquired()==2600&&total(uiState,"새우 조련 미끼").remaining()==0,"26주 전량 체크 집계");
+                    weeks.setValue(1);
+                    check(total(uiState,"새우 조련 미끼").required()==100&&!uiState.checked(items.get(0),items.get(0).materials().get(0)),"주간 체크 독립");
                     weeks.setValue(26);
-                    JTable planTable=descendants(planPanel,JTable.class).get(0);
-                    check(planTable.getRowCount()==56,"계획 표 56종");
-                    int planRow=java.util.stream.IntStream.range(0,planTable.getRowCount()).filter(r->"새우 조련 미끼".equals(planTable.getValueAt(r,0))).findFirst().orElseThrow();
-                    check((Integer)planTable.getValueAt(planRow,1)==2600,"스피너 26주 표 갱신");
-                    check(uiState.exchangeTotal()==253,"계획 UI 주간 수량 변경 없음");
-                    if(System.getProperty("previewPlanPath")!=null){
-                        BufferedImage img=new BufferedImage(planPanel.getWidth(),planPanel.getHeight(),BufferedImage.TYPE_INT_RGB);
-                        Graphics2D g=img.createGraphics();planPanel.printAll(g);g.dispose();
-                        try{ImageIO.write(img,"png",Path.of(System.getProperty("previewPlanPath")).toFile());}catch(IOException e){throw new UncheckedIOException(e);}
-                    }
+                    check(uiState.checked(items.get(0),items.get(0).materials().get(0)),"준비 체크 전환 후 보존");
+                    weeks.setValue(1);
+                    summary.doClick();layoutTree(panel);
                     panel.setSize(600,520); layoutTree(panel);
                     check(table.getRowCount()==56 && table.getColumnModel().getColumn(0).getWidth()>=180,
                             "좁은 화면에서 집계표 유지");

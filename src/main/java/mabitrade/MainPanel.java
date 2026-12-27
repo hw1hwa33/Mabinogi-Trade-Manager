@@ -20,13 +20,16 @@ final class MainPanel extends JPanel {
     private final JLabel headingTitle = Style.label("물물교역 재료 계산기", 25, true, Style.INK);
     private final JPanel actionButtons = Style.panel(new FlowLayout(FlowLayout.RIGHT, 7, 0), Style.BG);
     private final JPanel footer = Style.panel(new BorderLayout(12, 3), Style.BG);
-    private final JLabel foot = Style.label("교환 1회 기준 재료량 × 설정 수량  ·  매주 목요일 07:00 KST 초기화", 11, false, Style.MUTED);
+    private final JLabel foot = Style.label("교환 1회 기준 재료량 × 설정 수량  ·  체크는 직접 초기화", 11, false, Style.MUTED);
     private final JLabel credit = Style.label("만든이 LT 금휘화", 12, true, Style.MUTED);
     private String selectedPage;
     private String syncStatus="";
     private boolean compact;
     private int columns = 2;
     private final List<TabContentPanel> regionPanels=new ArrayList<>();
+    private final JLabel selectionCaption=Style.label("이번 주 교환 예정",12,true,Style.MUTED);
+    private final JLabel prepHint=Style.label("",12,false,Style.MUTED);
+    private final JButton reset=Style.button("주간 체크 초기화",true);
     private final JLabel selectionCount=Style.label("",25,true,Style.INK),
         checkCount=Style.label("",25,true,Style.INK),remainingCount=Style.label("",25,true,Style.INK);
     private final JLabel resetDate=Style.label("",12,false,Style.MUTED),
@@ -51,20 +54,19 @@ final class MainPanel extends JPanel {
 
         JButton all=Style.button("전체 최대 수량",false);
         JButton deselect=Style.button("전체 제외",false);
-        JButton reset=Style.button("주간 체크 초기화",true);
-        all.addActionListener(e->{state.setAllTargets(true);changed();});
+         all.addActionListener(e->{state.setAllTargets(true);changed();});
         deselect.addActionListener(e->{
-            if(confirm("모든 교역품을 제외하고 현재 체크를 지우시겠습니까?")){state.setAllTargets(false);changed();}
+            if(confirm("모든 교역품을 제외하고 주간 및 준비 체크를 지우시겠습니까?")){state.setAllTargets(false);changed();}
         });
         reset.addActionListener(e->{
-            if(confirm("확보 체크를 모두 초기화하시겠습니까?\n설정한 교환 수량은 유지됩니다.")){state.resetChecks();changed();}
+            if(confirm((state.planning()?"여러 주 준비":"주간")+" 확보 체크를 모두 초기화하시겠습니까?\n설정한 교환 수량은 유지됩니다.")){state.resetChecks();changed();}
         });
         actionButtons.add(all);actionButtons.add(deselect);actionButtons.add(reset);
         actions.add(actionButtons,BorderLayout.NORTH);
         resetDate.setHorizontalAlignment(SwingConstants.RIGHT);actions.add(resetDate,BorderLayout.SOUTH);
         heading.add(actions,BorderLayout.EAST);top.add(heading,BorderLayout.NORTH);
 
-        metrics.add(metric("이번 주 교환 예정",selectionCount));
+        metrics.add(metric(selectionCaption,selectionCount));
         metrics.add(metric("재료 확보 진행",checkCount));
         metrics.add(metric("남은 재료 종류",remainingCount));
         top.add(metrics,BorderLayout.CENTER);
@@ -78,6 +80,21 @@ final class MainPanel extends JPanel {
         }
         summary=new MaterialSummaryPanel(state);pages.add(summary,"전체 재료");addNav(nav,"전체 재료");
         bottomTop.add(nav,BorderLayout.NORTH);
+        JPanel prep=Style.panel(new FlowLayout(FlowLayout.LEFT,8,0),Style.BG);
+        prep.add(Style.label("준비 주차",13,true,Style.INK));
+        JSpinner prepWeeks=new JSpinner(new SpinnerNumberModel(state.preparationWeeks(),1,26,1));
+        prepWeeks.setName("preparation-weeks");
+        prepWeeks.setPreferredSize(new Dimension(65,29));
+        prepWeeks.setFont(Style.font(13,true));
+        prep.add(prepWeeks);prep.add(Style.label("주",12,false,Style.MUTED));
+        JCheckBox autoReset=Style.check("주간 자동 초기화");
+        autoReset.setName("auto-weekly-reset");
+        autoReset.setSelected(state.autoWeeklyReset());
+        autoReset.setToolTipText("ON: 1주 모드 체크만 매주 목요일 07:00 초기화. 준비 체크는 항상 유지.");
+        autoReset.addActionListener(e->{state.setAutoWeeklyReset(autoReset.isSelected());changed();});
+        prep.add(autoReset);prep.add(prepHint);
+        prepWeeks.addChangeListener(e->{state.setPreparationWeeks((Integer)prepWeeks.getValue());changed();});
+        bottomTop.add(prep,BorderLayout.CENTER);
         dataNotice.setBorder(new EmptyBorder(3,3,0,3));bottomTop.add(dataNotice,BorderLayout.SOUTH);
         top.add(bottomTop,BorderLayout.SOUTH);add(top,BorderLayout.NORTH);
         add(pages,BorderLayout.CENTER);
@@ -139,9 +156,10 @@ final class MainPanel extends JPanel {
     private boolean confirm(String message){
         return JOptionPane.showConfirmDialog(this,message,"확인",JOptionPane.YES_NO_OPTION)==JOptionPane.YES_OPTION;
     }
-    private JPanel metric(String title,JLabel number){
+    private JPanel metric(String title,JLabel number){return metric(Style.label(title,12,true,Style.MUTED),number);}
+    private JPanel metric(JLabel caption,JLabel number){
         JPanel p=Style.panel(new BorderLayout(0,5),Style.WHITE);p.setBorder(Style.cardBorder());
-        p.add(Style.label(title,12,true,Style.MUTED),BorderLayout.NORTH);p.add(number,BorderLayout.CENTER);
+        p.add(caption,BorderLayout.NORTH);p.add(number,BorderLayout.CENTER);
         return p;
     }
     private void addNav(JPanel nav,String page){
@@ -163,7 +181,7 @@ final class MainPanel extends JPanel {
     void checkWeek(){
         if(state.refreshWeek()){
             refresh();save();
-            if(saveStatus.getForeground().equals(Style.MUTED)) saveStatus.setText("새 주간 교역 체크를 초기화했습니다.");
+            if(saveStatus.getForeground().equals(Style.MUTED)) saveStatus.setText(state.autoWeeklyReset()?"새 주간 교역 시작 · 주간 체크만 초기화":"새 주간 교역 시작 · 확보 체크 유지");
         } else refreshNotice();
     }
     private void changed(){
@@ -174,10 +192,14 @@ final class MainPanel extends JPanel {
         catch(IOException e){saveStatus.setText("자동 저장 실패: "+e.getMessage());saveStatus.setForeground(Style.GOLD);}
     }
     void refresh(){
+        selectionCaption.setText(state.planning()?state.preparationWeeks()+"주 준비 교환":"이번 주 교환 예정");
+        prepHint.setText(state.planning()?"6티어 이번 주만 · 준비 체크 유지":"1주: 주간 / 2~26주: 준비");
+        reset.setText(state.planning()?"준비 체크 초기화":"주간 체크 초기화");
+        foot.setText(state.planning()?"준비 체크 유지 · 수량 증가 시 기존 확보량 차감":(state.autoWeeklyReset()?"주간 체크 매주 목요일 07:00 자동 초기화":"주간 체크 자동 초기화 OFF · 직접 초기화"));
         selectionCount.setText(state.exchangeTotal()+"개");
         checkCount.setText(state.checkedLines()+" / "+state.totalLines());
         remainingCount.setText(state.totals().stream().filter(m->m.remaining()>0).count()+"종");
-        resetDate.setText("다음 주간 초기화  "+state.nextReset().format(DateTimeFormatter.ofPattern("MM.dd HH:mm"))+" KST");
+        resetDate.setText("게임 주간 초기화  "+state.nextReset().format(DateTimeFormatter.ofPattern("MM.dd HH:mm"))+" KST");
         regionPanels.forEach(TabContentPanel::refresh);
         summary.refresh();refreshNotice();
     }
