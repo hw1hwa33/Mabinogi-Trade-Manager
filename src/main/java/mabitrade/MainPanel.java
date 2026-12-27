@@ -78,7 +78,7 @@ final class MainPanel extends JPanel {
             regionPanels.add(panel);pages.add(panel,region);
             addNav(nav,region);
         }
-        summary=new MaterialSummaryPanel(state);pages.add(summary,"전체 재료");addNav(nav,"전체 재료");
+        summary=new MaterialSummaryPanel(state,this::changed,this::navigateMaterial);pages.add(summary,"전체 재료");addNav(nav,"전체 재료");
         bottomTop.add(nav,BorderLayout.NORTH);
         JPanel prep=Style.panel(new FlowLayout(FlowLayout.LEFT,8,0),Style.BG);
         prep.add(Style.label("준비 주차",13,true,Style.INK));
@@ -177,6 +177,11 @@ final class MainPanel extends JPanel {
             b.setBackground(selected?Style.TEAL:Style.WHITE);
             b.setForeground(selected?Style.WHITE:Style.INK);
         }
+    }
+    void navigateMaterial(TradeItem item,String materialName){
+        selectPage(item.region());
+        int index=CSVDataProvider.REGIONS.indexOf(item.region());
+        if(index>=0) regionPanels.get(index).revealMaterial(item,materialName);
     }
     void checkWeek(){
         if(state.refreshWeek()){

@@ -1,10 +1,10 @@
 # Mabinogi Trade Manager
 
-v2.7 · 2026년 12월 교역 데이터 기반 Java Swing 데스크톱 애플리케이션입니다. 이전 Swing 소스가 원격 저장소에 남아 있지 않아 기록을 기반으로 독립적으로 재구성했습니다. Spring Boot와 데이터베이스 없이 작동합니다. 인터넷 연결은 교역 데이터 갱신에만 필요합니다.
+v2.8 · 2026년 12월 교역 데이터 기반 Java Swing 데스크톱 애플리케이션입니다. 이전 Swing 소스가 원격 저장소에 남아 있지 않아 기록을 기반으로 독립적으로 재구성했습니다. Spring Boot와 데이터베이스 없이 작동합니다. 인터넷 연결은 교역 데이터 갱신에만 필요합니다.
 
 ## 실행
 
-- 일반 사용자는 [v2.7 Windows 무설치 ZIP](https://github.com/hw1hwa33/Mabinogi-Trade-Manager/releases/tag/v2.7)을 압축 해제하고 MabiTradeCalc.exe를 실행합니다. 별도 Java 설치 불필요. 소스 직접 실행은 Java 17 이상(21 권장).
+- 일반 사용자는 [v2.8 Windows 무설치 ZIP](https://github.com/hw1hwa33/Mabinogi-Trade-Manager/releases/tag/v2.8)을 압축 해제하고 MabiTradeCalc.exe를 실행합니다. 별도 Java 설치 불필요. 소스 직접 실행은 Java 17 이상(21 권장).
 - 기존 Windows 포터블 설치를 갱신할 때는 기존 `app/Mabinogi-Trade-Manager.jar`만 새 JAR로 교체합니다. EXE와 런타임은 그대로 둡니다.
 - 기존 실행 방법: ZIP을 압축 해제한 뒤 `run.bat` 실행.
 - macOS/Linux: 프로젝트 폴더에서 `sh run.sh` 실행.
@@ -23,6 +23,9 @@ JAR에는 2026년 12월 교역 데이터가 포함되어 있습니다.
 - 재료 전량 확보 체크; 해당 교역품의 모든 재료 확보 시 카드가 자동으로 접힙니다. 펼쳐서 체크를 수정할 수 있습니다.
 - 개별 주당 교환 수량을 늘리면 해당 품목의 주간 체크가 해제되며, 준비 모드의 확보량은 그대로 유지되어 부족량만 갱신됩니다. 수량을 줄일 때는 유지하며, 0으로 바꾸면 두 모드의 체크를 제거합니다.
 - 전체 재료 탭은 교역소별 중복 재료를 합산하고, 확보 체크를 바탕으로 부족 수량을 표시합니다. 검색, 부족 재료 필터, 복사를 지원합니다.
+- **생활 스킬 필터**: 2026년 12월 기준 13개 제작 분류로 재료를 필터링합니다. 검색·미확보 필터와 조합되고 복사도 필터에 따릅니다. 새 월에 미확인 재료가 들어오면 미분류로 표시합니다.
+- **재료명 클릭**: 해당 교역소 카드로 이동하고 재료를 강조합니다. 중복 재료는 교역소·티어·교역품 선택 메뉴를 표시합니다.
+- **전체 재료 확보 체크**: 집계표에서 체크/해제하면 해당 재료를 쓰는 선택된 교역품에 모두 반영되며, 카드의 체크도 집계표에 즉시 반영됩니다. 주간과 여러 주 준비 모드 모두 지원합니다.
 - 상단 **준비 주차**: 1주(주간 체크) 또는 2~26주(별도 준비 체크). 1~5티어의 각 카드 및 전체 재료에 준비 주차를 곱해 반영하고, 현재 유효한 6티어는 이번 주분만 계산합니다. 계획 모드에서 만료된 6티어는 제외합니다. 각 카드의 교환 수량은 주당 기준이며, 모든 재료 확보 체크와 부족 재료 복사가 준비 주차에 연동됩니다. 준비 주차를 바꾸어도 기존 준비 확보량이 보존되어 부족량만 갱신됩니다.
 - 주간 자동 초기화 체크박스는 기본 OFF입니다. ON이면 1주 모드의 체크만 매주 목요일 07:00 KST에 초기화합니다. 준비 모드의 체크와 확보량은 날짜가 바뀌어도 항상 유지되며 각 모드에서 직접 초기화할 수 있습니다. 품목 제외 또는 실제 재료 변경 시 해당 체크가 해제됩니다.
 - 저장 위치: 사용자 홈 디렉터리의 `.mabi-trade-calc/state.properties`.
@@ -46,6 +49,7 @@ region,tier,trade_item,weekly_limit,material,quantity_per_exchange,weekly_requir
 - 2026년 12월 3일 07:00~2027년 1월 7일 07:00(KST) 6티어 데이터.
 - 24 교역품, 57 재료 항목, 56 고유 재료, 주간 최대 253회.
 - 교역품·재료·교환 한도: [블루베리 플랑 교역 물품](https://mabi.blueberry-flan.com/trade), [라바뉴 교역 재료 계산기](https://test.labanyu.com/trade), [12월 6티어 품목](https://begchi.com/23307).
+- 제작 스킬 분류: [공식 생활 레시피 안내](https://mabinogi.nexon.com/page/news/notice_view.asp?id=4893212), [위즈니의 생활도우미](https://mabi-life.com/barter/)의 공개 제작 분류 참고. 독립 구현이며 실행 중 해당 사이트에 접속하지 않습니다.
 - 월별 6티어 도입·변경: [공식 2025년 12월 패치 안내](https://m.mabinogi.nexon.com/m/news/notice_view.asp?id=4893261).
 - 주간 초기화: [공식 교역 가이드](https://mabinogi.nexon.com/page/archive/guide_view.asp?id=4887746).
 
@@ -74,7 +78,7 @@ Windows용 실행 파일 및 번들 런타임을 만들려면 Windows JDK에서 
 
 ### 자동 포터블 배포 빌더
 
-Windows x64에서 `portable/build-portable.bat`을 실행하면 공식 Eclipse Temurin 21 ZIP의 SHA-256을 검증하고, jlink로 축소 런타임을 구성하며, 내장 런타임으로 440개 테스트를 실행하고, jpackage로 완전한 app-image를 만든 다음 `portable/output/`에 배포용 ZIP을 생성합니다. 다운로드는 제작 시 한 번만 필요합니다. 별도 Java 설치는 없습니다. v2.7은 Windows 축소 런타임에서 440개 회귀 검증을 통과했습니다.
+Windows x64에서 `portable/build-portable.bat`을 실행하면 공식 Eclipse Temurin 21 ZIP의 SHA-256을 검증하고, jlink로 축소 런타임을 구성하며, 내장 런타임으로 465개 테스트를 실행하고, jpackage로 완전한 app-image를 만든 다음 `portable/output/`에 배포용 ZIP을 생성합니다. 다운로드는 제작 시 한 번만 필요합니다. 별도 Java 설치는 없습니다. v2.8은 Windows 축소 런타임에서 465개 회귀 검증을 통과했습니다.
 
 ## v2.5 적응형 UI
 
@@ -107,7 +111,7 @@ Swing 컴포넌트를 다시 생성하지 않고 창의 논리 폭에 맞춰 기
 - `CSVDataProvider / TradeItem`: CSV 파싱·검증 및 데이터 모델.
 - `StateManager`: 계획 주차, 확보량, 합산 계산, 선택형 주간 초기화, 상태 저장.
 - `TabContentPanel`: 교역소별 카드 및 재료 체크리스트.
-- `MaterialSummaryPanel`: 준비 주차별 집계표, 검색 및 부족 재료 복사.
+- `MaterialSummaryPanel / MaterialSkills`: 준비 주차별 집계표, 제작 분류 필터, 카드 이동, 확보 체크, 복사.
 - `AppTest`: 데이터 검증, 계산, 저장, 주간·월별 경계 및 Swing 컴포넌트 동작 테스트.
 
 ## 테스트 환경

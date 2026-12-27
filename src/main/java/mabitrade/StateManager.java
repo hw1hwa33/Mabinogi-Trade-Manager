@@ -126,6 +126,19 @@ public final class StateManager {
         return sums.entrySet().stream().map(e -> new MaterialTotal(e.getKey(),e.getValue()[0],e.getValue()[1])).toList();
     }
 
+    public record MaterialSource(TradeItem item, TradeItem.Material material, int required, int acquired) {}
+    public List<MaterialSource> materialSources(String materialName) {
+        List<MaterialSource> matches=new ArrayList<>();
+        for(TradeItem i:items) if(plannedExchange(i)>0) for(TradeItem.Material m:i.materials())
+            if(m.name().equals(materialName)) matches.add(new MaterialSource(i,m,required(i,m),acquired(i,m)));
+        return List.copyOf(matches);
+    }
+    public void setMaterialChecked(String materialName,boolean done) {
+        refreshWeek();
+        for(MaterialSource source:materialSources(materialName))
+            setChecked(source.item(),source.material(),done);
+    }
+
     private static String key(TradeItem i, TradeItem.Material m) { return i.id()+"|"+m.name(); }
     private static String encoded(String s) {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(s.getBytes(StandardCharsets.UTF_8));

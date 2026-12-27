@@ -84,6 +84,19 @@ public final class TabContentPanel extends JPanel {
         revalidate();repaint();
     }
 
+    void revealMaterial(TradeItem item,String materialName){
+        for(ItemCard card:cards) card.highlight(null);
+        for(ItemCard card:cards) if(card.item.id().equals(item.id())){
+            card.highlight(materialName);
+            // Selecting a tab and expanding a card may require a fresh layout pass.
+            SwingUtilities.invokeLater(()->{
+                grid.revalidate();
+                grid.scrollRectToVisible(card.getBounds());
+            });
+            break;
+        }
+    }
+
     private static final class ItemCard extends JPanel {
         private final TradeItem item;
         private final StateManager state;
@@ -93,6 +106,7 @@ public final class TabContentPanel extends JPanel {
         private final JButton disclosure=Style.button("재료 접기",false);
         private final List<JCheckBox> materialChecks=new ArrayList<>();
         private final List<JLabel> quantityLabels=new ArrayList<>();
+        private final List<JPanel> materialRows=new ArrayList<>();
         private boolean updating,expanded=true,prevComplete,prevActive=true;
 
         ItemCard(TradeItem item,StateManager state,Runnable changed) {
@@ -137,7 +151,7 @@ public final class TabContentPanel extends JPanel {
                 quantity.setName("required-"+material.name());
                 quantity.setHorizontalAlignment(SwingConstants.RIGHT);
                 row.add(check,BorderLayout.CENTER);row.add(quantity,BorderLayout.EAST);
-                materialChecks.add(check);quantityLabels.add(quantity);materialPanel.add(row);
+                materialChecks.add(check);quantityLabels.add(quantity);materialRows.add(row);materialPanel.add(row);
                 check.addActionListener(e->{
                     state.setChecked(item, material, check.isSelected());
                     changed.run();
@@ -186,6 +200,17 @@ public final class TabContentPanel extends JPanel {
                 status.setForeground(complete?Style.TEAL:Style.MUTED);
                 updateDisclosure();
             } finally { updating=false; }
+        }
+        void highlight(String materialName){
+            for(int i=0;i<materialRows.size();i++){
+                boolean match=item.materials().get(i).name().equals(materialName);
+                materialRows.get(i).setBackground(match?Style.GOLD_BG:Style.WHITE);
+                if(match){
+                    expanded=true;
+                    materialChecks.get(i).requestFocusInWindow();
+                }
+            }
+            updateDisclosure();
         }
         private void updateDisclosure(){
             materialPanel.setVisible(expanded);
