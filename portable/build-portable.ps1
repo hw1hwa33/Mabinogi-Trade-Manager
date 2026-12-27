@@ -6,7 +6,7 @@ $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $appName = 'MabiTradeCalc'
-$version = '2.8'
+$version = '2.9'
 $api = 'https://api.adoptium.net/v3/assets/latest/21/hotspot?architecture=x64&image_type=jdk&os=windows&vendor=eclipse'
 $payload = Join-Path $PSScriptRoot 'payload'
 $jar = Join-Path $payload 'Mabinogi-Trade-Manager.jar'
@@ -122,10 +122,10 @@ Windows x64 / 2026년 12월 교역 데이터
 2. MabiTradeCalc.exe를 더블클릭하십시오.
 3. app 및 runtime 폴더를 함께 보관하십시오. EXE만 이동하면 실행되지 않습니다.
 Java는 별도 설치할 필요가 없습니다. 데이터 갱신에는 인터넷 연결이 필요하지만 기존 데이터로 오프라인 실행할 수 있습니다.
-상단 준비 주차를 1~26주로 설정하여 교역소별 필요 재료를 계산하고 확보 체크합니다.
+상단 준비 주차(1~26주) × 인원수(1~99명)로 공동 준비 필요 재료를 계산하고 확보 체크합니다.
 전체 재료 탭은 생활 스킬 필터, 재료명 클릭 교역소 이동, 확보 체크 양방향 연동을 지원합니다.
-1~5티어는 준비 주차만큼 계산하며, 6티어는 현재 유효한 이번 주만 계산합니다.
-주간 자동 초기화는 기본 OFF이며, ON이면 1주 모드만 초기화됩니다. 준비 체크와 확보량은 항상 직접 초기화할 때까지 유지됩니다.
+1~5티어는 주차 × 인원수, 6티어는 현재 유효한 이번 주 × 인원수로 계산합니다.
+주간 자동 초기화는 기본 OFF이며, ON이면 1주 × 1명 모드만 초기화됩니다. 준비 체크와 확보량은 항상 직접 초기화할 때까지 유지됩니다.
 기존 체크리스트는 사용자 홈의 .mabi-trade-calc/state.properties에 저장됩니다.
 실행 파일은 별도의 코드 서명 인증서를 적용하지 않았습니다.
 동봉 Java: Eclipse Temurin $releaseName, SHA-256 $actualHash

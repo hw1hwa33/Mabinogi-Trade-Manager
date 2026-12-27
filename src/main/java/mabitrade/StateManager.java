@@ -8,6 +8,7 @@ import java.time.temporal.TemporalAdjusters;
 import java.util.*;
 
 public final class StateManager {
+    public static final int MAX_WEEKS = 26, MAX_PEOPLE = 99;
     public static final ZoneId KST = ZoneId.of("Asia/Seoul");
     private final List<TradeItem> items;
     private final Path file;
@@ -16,6 +17,7 @@ public final class StateManager {
     private final Set<String> checked = new HashSet<>();
     private final Map<String,Integer> planAcquired = new HashMap<>();
     private int preparationWeeks = 1;
+    private int preparationPeople = 1;
      private boolean autoWeeklyReset;
     private LocalDate week;
     private String loadWarning = "";
@@ -61,16 +63,22 @@ public final class StateManager {
     public boolean autoWeeklyReset() { return autoWeeklyReset; }
     public void setAutoWeeklyReset(boolean enabled) { refreshWeek(); autoWeeklyReset=enabled; }
     public int preparationWeeks() { return preparationWeeks; }
-    public boolean planning() { return preparationWeeks > 1; }
+    public int preparationPeople() { return preparationPeople; }
+    public boolean planning() { return preparationWeeks > 1 || preparationPeople > 1; }
+    public void setPreparationPeople(int people) {
+        if (people < 1 || people > MAX_PEOPLE) throw new IllegalArgumentException("people must be 1..99");
+        refreshWeek();
+        preparationPeople = people;
+    }
     public void setPreparationWeeks(int weeks) {
-        if (weeks < 1 || weeks > 26) throw new IllegalArgumentException("weeks must be 1..26");
+        if (weeks < 1 || weeks > MAX_WEEKS) throw new IllegalArgumentException("weeks must be 1..26");
         refreshWeek();
         preparationWeeks = weeks;
     }
      public int plannedExchange(TradeItem i) {
         if (!planning()) return target(i);
-        if (i.tier()==6) return rotationIsCurrent(i) ? target(i) : 0;
-        return target(i) * preparationWeeks;
+        if (i.tier()==6) return rotationIsCurrent(i) ? target(i)*preparationPeople : 0;
+        return target(i) * preparationWeeks * preparationPeople;
     }
     public int required(TradeItem i, TradeItem.Material m) { return plannedExchange(i)*m.quantity(); }
     public int target(TradeItem i) { return targets.get(i.id()); }
@@ -151,7 +159,8 @@ public final class StateManager {
             p.load(in);
             autoWeeklyReset="true".equals(p.getProperty("autoWeeklyReset"));
             boolean keepWeekly=!autoWeeklyReset||week.toString().equals(p.getProperty("week"));
-            preparationWeeks = parseWeeks(p.getProperty("preparationWeeks","1"));
+            preparationWeeks = parseBounded(p.getProperty("preparationWeeks","1"),MAX_WEEKS);
+            preparationPeople = parseBounded(p.getProperty("preparationPeople","1"),MAX_PEOPLE);
              for (TradeItem item : items) {
                 String saved = p.getProperty("target." + encoded(item.id()), Integer.toString(item.weeklyLimit()));
                 try {
@@ -163,7 +172,7 @@ public final class StateManager {
                     if (keepWeekly && "true".equals(p.getProperty("check."+encoded(key(item,m))))) checked.add(key(item,m));
                     try {
                         int amount = Integer.parseInt(p.getProperty("planAcquired."+encoded(key(item,m)),"0"));
-                        int maximum=item.weeklyLimit()*m.quantity()*(item.tier()==6?1:26);
+                        int maximum=item.weeklyLimit()*m.quantity()*(item.tier()==6?1:MAX_WEEKS)*MAX_PEOPLE;
                         if(amount>0&&amount<=maximum) planAcquired.put(key(item,m),amount);
                     } catch(NumberFormatException ignored) {}
                 }
@@ -173,12 +182,13 @@ public final class StateManager {
             checked.clear();
             planAcquired.clear();
             preparationWeeks=1;
+            preparationPeople=1;
             autoWeeklyReset=false;
             items.forEach(item -> targets.put(item.id(), item.weeklyLimit()));
         }
     }
-    private static int parseWeeks(String value) {
-        try { return Math.max(1,Math.min(26,Integer.parseInt(value))); }
+    private static int parseBounded(String value,int maximum) {
+        try { return Math.max(1,Math.min(maximum,Integer.parseInt(value))); }
         catch (NumberFormatException ignored) { return 1; }
     }
     public void save() throws IOException {
@@ -186,6 +196,7 @@ public final class StateManager {
         p.setProperty("week",week.toString());
         p.setProperty("autoWeeklyReset",Boolean.toString(autoWeeklyReset));
         p.setProperty("preparationWeeks",Integer.toString(preparationWeeks));
+        p.setProperty("preparationPeople",Integer.toString(preparationPeople));
          for (TradeItem item : items) {
             p.setProperty("target."+encoded(item.id()),Integer.toString(target(item)));
             for (TradeItem.Material m : item.materials()) {
@@ -211,6 +222,7 @@ public final class StateManager {
         updated.planAcquired.clear();
         updated.autoWeeklyReset=autoWeeklyReset;
         updated.preparationWeeks=preparationWeeks;
+        updated.preparationPeople=preparationPeople;
          for (TradeItem item : fresh) {
             TradeItem prior = items.stream().filter(i -> i.region().equals(item.region()) && i.tier()==item.tier()).findFirst().orElseThrow();
             if (prior.name().equals(item.name()) && prior.materials().equals(item.materials()) && prior.weeklyLimit()==item.weeklyLimit()) {

@@ -115,8 +115,8 @@ final class MaterialSummaryPanel extends JPanel {
     }
 
     void refresh(){
-        summaryTitle.setText(state.planning()?state.preparationWeeks()+"주 준비 재료":"전체 필요 재료");
-        description.setText((state.planning()?"1~5티어 "+state.preparationWeeks()+"주 · 6티어 이번 주만":"선택한 교환 수량 기준")+" · 재료 클릭으로 이동");
+        summaryTitle.setText(state.planning()?state.preparationWeeks()+"주 × "+state.preparationPeople()+"명 준비 재료":"전체 필요 재료");
+        description.setText((state.planning()?"1~5티어 "+state.preparationWeeks()+"주 × "+state.preparationPeople()+"명 · 6티어 1주 × "+state.preparationPeople()+"명":"선택한 교환 수량 기준")+" · 재료 클릭으로 이동");
         model.rows=state.totals();model.fireTableDataChanged();filter();
     }
     private void filter(){

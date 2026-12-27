@@ -59,7 +59,7 @@ final class MainPanel extends JPanel {
             if(confirm("모든 교역품을 제외하고 주간 및 준비 체크를 지우시겠습니까?")){state.setAllTargets(false);changed();}
         });
         reset.addActionListener(e->{
-            if(confirm((state.planning()?"여러 주 준비":"주간")+" 확보 체크를 모두 초기화하시겠습니까?\n설정한 교환 수량은 유지됩니다.")){state.resetChecks();changed();}
+            if(confirm((state.planning()?"공동 준비":"주간")+" 확보 체크를 모두 초기화하시겠습니까?\n설정한 교환 수량은 유지됩니다.")){state.resetChecks();changed();}
         });
         actionButtons.add(all);actionButtons.add(deselect);actionButtons.add(reset);
         actions.add(actionButtons,BorderLayout.NORTH);
@@ -82,15 +82,23 @@ final class MainPanel extends JPanel {
         bottomTop.add(nav,BorderLayout.NORTH);
         JPanel prep=Style.panel(new FlowLayout(FlowLayout.LEFT,8,0),Style.BG);
         prep.add(Style.label("준비 주차",13,true,Style.INK));
-        JSpinner prepWeeks=new JSpinner(new SpinnerNumberModel(state.preparationWeeks(),1,26,1));
+        JSpinner prepWeeks=new JSpinner(new SpinnerNumberModel(state.preparationWeeks(),1,StateManager.MAX_WEEKS,1));
         prepWeeks.setName("preparation-weeks");
         prepWeeks.setPreferredSize(new Dimension(65,29));
         prepWeeks.setFont(Style.font(13,true));
-        prep.add(prepWeeks);prep.add(Style.label("주",12,false,Style.MUTED));
+        prep.add(prepWeeks);prep.add(Style.label("주 ×",12,false,Style.MUTED));
+        prep.add(Style.label("인원수",13,true,Style.INK));
+        JSpinner prepPeople=new JSpinner(new SpinnerNumberModel(state.preparationPeople(),1,StateManager.MAX_PEOPLE,1));
+        prepPeople.setName("preparation-people");
+        prepPeople.setPreferredSize(new Dimension(65,29));
+        prepPeople.setFont(Style.font(13,true));
+        prepPeople.setToolTipText("같은 주당 교환 수량을 준비하는 인원 (1~99명)");
+        prep.add(prepPeople);prep.add(Style.label("명",12,false,Style.MUTED));
+        prepPeople.addChangeListener(e->{state.setPreparationPeople((Integer)prepPeople.getValue());changed();});
         JCheckBox autoReset=Style.check("주간 자동 초기화");
         autoReset.setName("auto-weekly-reset");
         autoReset.setSelected(state.autoWeeklyReset());
-        autoReset.setToolTipText("ON: 1주 모드 체크만 매주 목요일 07:00 초기화. 준비 체크는 항상 유지.");
+        autoReset.setToolTipText("ON: 1주 × 1명 모드 체크만 매주 목요일 07:00 초기화. 준비 체크는 항상 유지.");
         autoReset.addActionListener(e->{state.setAutoWeeklyReset(autoReset.isSelected());changed();});
         prep.add(autoReset);prep.add(prepHint);
         prepWeeks.addChangeListener(e->{state.setPreparationWeeks((Integer)prepWeeks.getValue());changed();});
@@ -197,8 +205,8 @@ final class MainPanel extends JPanel {
         catch(IOException e){saveStatus.setText("자동 저장 실패: "+e.getMessage());saveStatus.setForeground(Style.GOLD);}
     }
     void refresh(){
-        selectionCaption.setText(state.planning()?state.preparationWeeks()+"주 준비 교환":"이번 주 교환 예정");
-        prepHint.setText(state.planning()?"6티어 이번 주만 · 준비 체크 유지":"1주: 주간 / 2~26주: 준비");
+        selectionCaption.setText(state.planning()?state.preparationWeeks()+"주 × "+state.preparationPeople()+"명 교환":"이번 주 교환 예정");
+        prepHint.setText(state.planning()?"6티어 1주분만":"1주 × 1명: 주간");
         reset.setText(state.planning()?"준비 체크 초기화":"주간 체크 초기화");
         foot.setText(state.planning()?"준비 체크 유지 · 수량 증가 시 기존 확보량 차감":(state.autoWeeklyReset()?"주간 체크 매주 목요일 07:00 자동 초기화":"주간 체크 자동 초기화 OFF · 직접 초기화"));
         selectionCount.setText(state.exchangeTotal()+"개");

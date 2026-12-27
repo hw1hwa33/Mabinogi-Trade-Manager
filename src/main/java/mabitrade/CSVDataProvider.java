@@ -60,6 +60,19 @@ public final class CSVDataProvider {
                     .map(TradeItem::rotationMonth).distinct().count() != 1) {
                 throw new IOException("6티어 회전 월이 교역소마다 다릅니다.");
             }
+            // Bound the largest supported group plan, including duplicate material totals.
+            long maxFactor = (long) StateManager.MAX_WEEKS * StateManager.MAX_PEOPLE;
+            long exchangeSum = 0;
+            Map<String,Long> materialSums = new HashMap<>();
+            for (TradeItem i : result) {
+                long factor = i.tier()==6 ? StateManager.MAX_PEOPLE : maxFactor;
+                exchangeSum += i.weeklyLimit()*factor;
+                if (exchangeSum > Integer.MAX_VALUE) throw new IOException("계획 교환 수량 범위 초과");
+                for (TradeItem.Material m : i.materials()) {
+                    long sum = materialSums.merge(m.name(), i.weeklyLimit()*factor*m.quantity(), Long::sum);
+                    if (sum > Integer.MAX_VALUE) throw new IOException("계획 재료 수량 범위 초과");
+                }
+            }
             return result;
         }
     }

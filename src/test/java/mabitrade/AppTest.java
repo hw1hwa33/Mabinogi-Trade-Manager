@@ -212,6 +212,56 @@ public final class AppTest {
             autoState=new StateManager(items,autoFile,autoClock);
             check(!autoState.autoWeeklyReset()&&autoState.checked(first,shrimpMaterial),"OFF 설정 저장 및 주간 체크 유지");
 
+            // Multi-person preparation, independent of weekly one-person checks.
+            Path groupFile=dir.resolve("group-state.properties");
+            MutableClock groupClock=new MutableClock(Instant.parse("2026-12-27T04:00:00Z"));
+            StateManager group=new StateManager(items,groupFile,groupClock);
+            check(group.preparationPeople()==1&&!group.planning(),"기본 인원 1명");
+            group.setPreparationPeople(3);
+            check(group.planning()&&group.exchangeTotal()==253*3,"1주 3명 계획");
+            check(total(group,shrimpMaterial.name()).required()==300&&total(group,bread.name()).required()==12,"1주 3명 합계 및 중복");
+            group.setPreparationWeeks(26);
+            check(group.exchangeTotal()==6353*3&&total(group,shrimpMaterial.name()).required()==7800,"26주 3명 계획");
+            check(total(group,bread.name()).required()==12,"6티어는 1주 × 인원");
+            group.setMaterialChecked(shrimpMaterial.name(),true);
+            group.setMaterialChecked(bread.name(),true);
+            group.setPreparationPeople(4);
+            check(!group.checked(first,shrimpMaterial)&&total(group,shrimpMaterial.name()).acquired()==7800&&total(group,shrimpMaterial.name()).remaining()==2600,"인원 증가 기존 확보 보존");
+            check(total(group,bread.name()).acquired()==12&&total(group,bread.name()).remaining()==4,"6티어 인원 증가");
+            group.setPreparationPeople(2);
+            check(group.checked(first,shrimpMaterial)&&total(group,shrimpMaterial.name()).acquired()==5200,"인원 감소 시 체크 복구");
+            group.setPreparationPeople(4);
+            group.setAutoWeeklyReset(true);
+            group.save();
+            groupClock.now=Instant.parse("2026-12-30T22:00:00Z");
+            group=new StateManager(items,groupFile,groupClock);
+            check(group.preparationWeeks()==26&&group.preparationPeople()==4&&total(group,shrimpMaterial.name()).acquired()==7800,"재시작·주 변경에도 인원 및 확보 유지");
+            group.setPreparationWeeks(1);
+            check(group.planning()&&group.checked(first,shrimpMaterial),"1주 여러 명도 준비 모드");
+            group.setPreparationPeople(1);
+            check(!group.planning()&&!group.checked(first,shrimpMaterial),"1주 1명 주간 모드 독립");
+            group.setPreparationPeople(4);group.setPreparationWeeks(26);
+            check(total(group,shrimpMaterial.name()).acquired()==7800,"준비 모드 복귀");
+            group.setPreparationPeople(StateManager.MAX_PEOPLE);
+            check(total(group,shrimpMaterial.name()).required()==257400&&total(group,bread.name()).required()==396,"최대 인원 수량");
+            group.setMaterialChecked(shrimpMaterial.name(),true);
+            group.save();group=new StateManager(items,groupFile,groupClock);
+            check(group.preparationPeople()==99&&total(group,shrimpMaterial.name()).acquired()==257400,"대규모 확보 수량 저장");
+            group.resetChecks();
+            check(group.checkedLines()==0,"공동 준비 직접 초기화");
+            for(int invalid:new int[]{0,100}){
+                try{group.setPreparationPeople(invalid);throw new AssertionError("잘못된 인원수");}
+                catch(IllegalArgumentException expected){checks++;}
+            }
+            groupClock.now=Instant.parse("2027-01-06T22:00:00Z");
+            check(group.plannedExchange(kalida)==0,"공동 계획에서도 만료 6티어 제외");
+            java.util.Properties legacy=new java.util.Properties();
+            legacy.setProperty("preparationWeeks","10");
+            Path legacyFile=dir.resolve("legacy-group.properties");
+            try(OutputStream out=Files.newOutputStream(legacyFile)){legacy.store(out,"old state");}
+            StateManager legacyGroup=new StateManager(items,legacyFile,groupClock);
+            check(legacyGroup.preparationWeeks()==10&&legacyGroup.preparationPeople()==1,"이전 버전 인원 기본값");
+
             // Monthly remote data uses a full validated CSV and never overwrites the bundled copy.
             String originalCsv;
             try(InputStream in=AppTest.class.getResourceAsStream("/items.csv")) {
@@ -402,7 +452,21 @@ public final class AppTest {
                     int planRow=java.util.stream.IntStream.range(0,table.getRowCount()).filter(r->"새우 조련 미끼".equals(table.getValueAt(r,0))).findFirst().orElseThrow();
                     check((Integer)table.getValueAt(planRow,1)==2600,"26주 전체 재료 갱신");
                     check(uiState.exchangeTotal()==6353,"26주 교환량과 6티어 이번 주");
+                    JSpinner people=descendants(panel,JSpinner.class).stream().filter(sp->"preparation-people".equals(sp.getName())).findFirst().orElseThrow();
+                    people.setValue(3);layoutTree(panel);
+                    check(uiState.preparationPeople()==3&&(Integer)table.getValueAt(planRow,1)==7800,"인원 스피너 전체 재료 갱신");
+                    check(uiState.exchangeTotal()==6353*3,"인원 스피너 교환 합계");
+                    table.setValueAt(true,planRow,4);
+                    check(total(uiState,"새우 조련 미끼").acquired()==7800,"공동 확보 체크");
+                    people.setValue(4);layoutTree(panel);
+                    check((Integer)table.getValueAt(planRow,3)==2600&&!(Boolean)table.getValueAt(planRow,4),"인원 증가 후 부족량 및 체크");
                     renderPreview(panel,"previewPlanPath");
+                    panel.setSize(620,560);layoutTree(panel);
+                    check(people.getY()+people.getHeight()<=people.getParent().getHeight(),"최소 창 인원 설정 표시");
+                    renderPreview(panel,"previewGroupCompactPath");
+                    panel.setSize(1140,860);layoutTree(panel);
+                    table.setValueAt(false,planRow,4);
+                    people.setValue(1);
                     firstNav.doClick();layoutTree(panel);
                     JLabel req=descendants(panel,JLabel.class).stream().filter(l->"required-새우 조련 미끼".equals(l.getName())).findFirst().orElseThrow();
                     check("2600개".equals(req.getText()),"개별 교역 카드 26주 수량");

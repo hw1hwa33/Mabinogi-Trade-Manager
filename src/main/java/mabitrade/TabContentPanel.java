@@ -131,7 +131,7 @@ public final class TabContentPanel extends JPanel {
             plan.add(Style.label("교환",12,false,Style.MUTED));
             target=new JSpinner(new SpinnerNumberModel(state.target(item),0,item.weeklyLimit(),1));
             target.setName("weekly-target");
-            target.setToolTipText("주당 교환 수량 (주간 한도)");
+            target.setToolTipText("1인당 주간 교환 수량 (주간 한도)");
             target.setFont(Style.font(14,true));target.setPreferredSize(new Dimension(62,28));
             JSpinner.DefaultEditor editor=(JSpinner.DefaultEditor)target.getEditor();
             editor.getTextField().setHorizontalAlignment(JTextField.CENTER);
@@ -189,7 +189,7 @@ public final class TabContentPanel extends JPanel {
                     materialChecks.get(j).setEnabled(active);
                     materialChecks.get(j).setForeground(selected?Style.MUTED:Style.INK);
                     quantityLabels.get(j).setText(state.required(item,m)+"개");
-                    materialChecks.get(j).setToolTipText((state.planning()&&item.tier()!=6?state.preparationWeeks()+"주":"이번 주")+" 필요 "+state.required(item,m)+"개 / 확보 "+state.acquired(item,m)+"개");
+                    materialChecks.get(j).setToolTipText((state.planning()&&item.tier()!=6?state.preparationWeeks()+"주":"이번 주")+" × "+state.preparationPeople()+"명 필요 "+state.required(item,m)+"개 / 확보 "+state.acquired(item,m)+"개");
                     quantityLabels.get(j).setForeground(selected?Style.TEAL:Style.INK);
                     if(selected) done++;
                 }
