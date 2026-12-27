@@ -1,4 +1,4 @@
-마비노기 물물교역 재료 계산기 v2.6 - 무설치 배포판 빌더
+﻿마비노기 물물교역 재료 계산기 v2.6.1 - 무설치 배포판 빌더
 만든이 LT 금휘화
 
 [제작자만 한 번 실행]
@@ -6,7 +6,7 @@
 2. 인터넷에 연결된 Windows 64비트 PC에서 build-portable.bat을 더블클릭합니다.
 3. 공식 Eclipse Temurin 21 JDK 다운로드 및 SHA-256 비교, jlink 런타임 생성,
    393개 회귀 검증, jpackage EXE 생성, ZIP 생성이 순서대로 진행됩니다.
-4. output/MabiTradeCalc-v2.6-Windows-x64-portable.zip을 공유합니다.
+4. output/MabiTradeCalc-v2.6.1-Windows-x64-portable.zip을 공유합니다.
    이미 같은 이름의 ZIP이 있으면 날짜가 붙은 별도 파일을 생성합니다.
    기존 파일은 덮어쓰지 않습니다.
 
@@ -25,3 +25,5 @@ Java 별도 설치 및 인터넷이 필요하지 않습니다.
 - 출력 파일로 공개 배포하기 전에 반드시 직접 실행해서 화면을 확인하십시오.
 - 런타임의 라이선스/고지 및 정확한 배포본/소스 릴리스 링크도 함께 생성합니다.
 - 런타임의 보안 업데이트 시 빌더를 다시 실행하여 새 배포판을 만들면 됩니다.
+
+압축을 새 폴더에 풀면 MabiTradeCalc.exe, app, runtime이 바로 보입니다.

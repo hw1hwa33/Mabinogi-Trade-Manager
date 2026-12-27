@@ -6,7 +6,7 @@ $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $appName = 'MabiTradeCalc'
-$version = '2.6'
+$version = '2.6.1'
 $api = 'https://api.adoptium.net/v3/assets/latest/21/hotspot?architecture=x64&image_type=jdk&os=windows&vendor=eclipse'
 $payload = Join-Path $PSScriptRoot 'payload'
 $jar = Join-Path $payload 'Mabinogi-Trade-Manager.jar'
@@ -121,7 +121,7 @@ Windows x64 / 2026년 12월 교역 데이터
 1. ZIP 전체를 압축 해제하십시오.
 2. MabiTradeCalc.exe를 더블클릭하십시오.
 3. app 및 runtime 폴더를 함께 보관하십시오. EXE만 이동하면 실행되지 않습니다.
-Java는 별도 설치할 필요가 없습니다. 인터넷 연결도 필요하지 않습니다.
+Java는 별도 설치할 필요가 없습니다. 데이터 갱신에는 인터넷 연결이 필요하지만 기존 데이터로 오프라인 실행할 수 있습니다.
 기존 체크리스트는 사용자 홈의 .mabi-trade-calc/state.properties에 저장됩니다.
 실행 파일은 별도의 코드 서명 인증서를 적용하지 않았습니다.
 동봉 Java: Eclipse Temurin $releaseName, SHA-256 $actualHash
@@ -145,11 +145,11 @@ Eclipse Temurin은 GNU GPL v2 with Classpath Exception에 따라 제공됩니다
     }
     if (Test-Path -LiteralPath $finalZip) { throw 'A file already exists at the output path.' }
     $pendingZip = Join-Path $output ([Guid]::NewGuid().ToString('N') + '.partial.zip')
-    [IO.Compression.ZipFile]::CreateFromDirectory($appDir, $pendingZip, [IO.Compression.CompressionLevel]::Optimal, $true)
+    [IO.Compression.ZipFile]::CreateFromDirectory($appDir, $pendingZip, [IO.Compression.CompressionLevel]::Optimal, $false)
     $zip = [IO.Compression.ZipFile]::OpenRead($pendingZip)
     try {
         $names = @($zip.Entries | ForEach-Object { $_.FullName.Replace('\','/') })
-        foreach ($required in @('MabiTradeCalc/MabiTradeCalc.exe','MabiTradeCalc/runtime/lib/modules','MabiTradeCalc/app/Mabinogi-Trade-Manager.jar')) {
+        foreach ($required in @('MabiTradeCalc.exe','runtime/lib/modules','app/Mabinogi-Trade-Manager.jar')) {
             if ($names -notcontains $required) { throw "ZIP verification failed: $required" }
         }
     } finally { $zip.Dispose() }
