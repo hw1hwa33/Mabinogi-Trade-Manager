@@ -3,79 +3,120 @@ package mabitrade;
 import javax.swing.*;
 import java.awt.*;
 import java.awt.event.*;
-import java.time.Clock;
+import java.time.*;
 import java.util.List;
+import java.nio.file.*;
 
 public final class MainFrame extends JFrame {
     private StateManager state;
     private MainPanel panel;
     private final javax.swing.Timer syncTimer;
     private boolean syncing;
+    private int failures;
+    private Instant blockedUntil=Instant.MIN;
+    private boolean closed;
     public MainFrame(StateManager state){
         super("Mabinogi Trade Manager");
         setIconImages(appIcons());
         this.state=state;
-        panel=new MainPanel(state);
+        panel=new MainPanel(state,this::sync);
         setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
         setContentPane(panel);setMinimumSize(new Dimension(620,560));
         Rectangle bounds=GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
         setSize(Math.min(1140,bounds.width),Math.min(860,bounds.height));
         setLocationRelativeTo(null);
+        syncTimer=new javax.swing.Timer(SyncSchedule.timerMillis(SyncSchedule.NORMAL),e->sync());
+        syncTimer.setRepeats(false);
         addWindowListener(new WindowAdapter(){
-            public void windowClosed(WindowEvent e){panel.stop();syncTimer.stop();}
+            public void windowClosed(WindowEvent e){closed=true;panel.stop();syncTimer.stop();}
             public void windowActivated(WindowEvent e){panel.checkWeek();}
         });
-        syncTimer = new javax.swing.Timer(5*60_000, e -> sync());
-        syncTimer.start();
         sync();
     }
+    private void schedule(Duration retryAfter){
+        if(closed)return;
+        int delay=SyncSchedule.timerMillis(SyncSchedule.next(state.items(),Instant.now(),failures,retryAfter));
+        syncTimer.setInitialDelay(delay);
+        syncTimer.restart();
+    }
     private void sync() {
-        if (syncing || java.nio.file.Files.isRegularFile(java.nio.file.Path.of("items.csv"))) return;
+        if(closed||syncing)return;
+        Instant now=Instant.now();
+        if(now.isBefore(blockedUntil)){
+            panel.syncStatus("GitHub 재시도 대기 · 기존 데이터 유지");
+            if(!syncTimer.isRunning())schedule(Duration.between(now,blockedUntil));
+            return;
+        }
+        syncTimer.stop();
+        if(Files.isRegularFile(Path.of("items.csv"))){
+            panel.setSyncing(false);
+            panel.syncStatus("수동 items.csv 사용 중 · GitHub 자동 갱신 안 함");
+            // Recheck for removal of the override without making remote requests.
+            syncTimer.setInitialDelay(SyncSchedule.timerMillis(SyncSchedule.NORMAL));
+            syncTimer.restart();
+            return;
+        }
         syncing=true;
+        panel.setSyncing(true);
         List<TradeItem> current=state.items();
         new SwingWorker<RemoteData.Update,Void>() {
             protected RemoteData.Update doInBackground() throws Exception {
-                return RemoteData.fetch(RemoteData.cachePath(),current,java.time.Instant.now());
+                return RemoteData.fetch(RemoteData.cachePath(),current,Instant.now());
             }
             protected void done() {
                 syncing=false;
-                if (!isDisplayable()) return;
+                if(closed||!isDisplayable())return;
+                Duration retryAfter=Duration.ZERO;
                 try {
                     var update=get();
-                    if (update.changed()) {
+                    if(Files.isRegularFile(Path.of("items.csv"))){
+                        panel.syncStatus("수동 items.csv 사용 중 · 재실행 시 적용");
+                        return;
+                    }
+                    if(update.changed()){
                         var fresh=state.withItems(update.items());
                         String page=panel.currentPage();
-                        panel.stop();state=fresh;panel=new MainPanel(fresh);
+                        panel.stop();state=fresh;panel=new MainPanel(fresh,MainFrame.this::sync);
                         panel.selectPage(page);setContentPane(panel);revalidate();repaint();
                     }
+                    failures=0;blockedUntil=Instant.MIN;
                     panel.syncStatus(update.status());
-                } catch(Exception e) {
+                }catch(Exception e){
                     Throwable cause=e.getCause()==null?e:e.getCause();
-                    panel.syncStatus("GitHub 갱신 실패 · 기존 데이터 유지 ("+cause.getMessage()+")");
+                    failures=Math.min(failures+1,10);
+                    if(cause instanceof RemoteData.HttpFailure h){
+                        retryAfter=h.retryAfter;
+                        if(!retryAfter.isZero()&&!retryAfter.isNegative()){
+                            try{blockedUntil=Instant.now().plus(retryAfter);}
+                            catch(DateTimeException|ArithmeticException ignored){blockedUntil=Instant.MAX;}
+                        }
+                    }
+                    String message=cause.getMessage()==null?cause.getClass().getSimpleName():cause.getMessage();
+                    panel.syncStatus("GitHub 갱신 실패 · 기존 데이터 유지 ("+message+")");
+                }finally{
+                    panel.setSyncing(false);
+                    schedule(retryAfter);
                 }
             }
         }.execute();
     }
-    static List<Image> appIcons() {
-        return List.of(16, 24, 32, 48, 64, 128, 256).stream()
-                .map(size -> new ImageIcon(MainFrame.class.getResource("/app-icon/" + size + ".png")).getImage())
+    static List<Image> appIcons(){
+        return List.of(16,24,32,48,64,128,256).stream()
+                .map(size->new ImageIcon(MainFrame.class.getResource("/app-icon/"+size+".png")).getImage())
                 .toList();
     }
-
-    public static void main(String[] args) {
+    public static void main(String[] args){
         SwingUtilities.invokeLater(()->{
             Style.install();
-            try {
-                var loaded = CSVDataProvider.loadDefault();
-                if (!java.nio.file.Files.isRegularFile(java.nio.file.Path.of("items.csv")))
-                    loaded = RemoteData.initial(RemoteData.cachePath(),loaded,java.time.Instant.now());
-                StateManager state = new StateManager(loaded,
-                        StateManager.defaultPath(), Clock.systemUTC());
-                MainFrame frame = new MainFrame(state);
+            try{
+                var loaded=CSVDataProvider.loadDefault();
+                if(!Files.isRegularFile(Path.of("items.csv")))
+                    loaded=RemoteData.initial(RemoteData.cachePath(),loaded,Instant.now());
+                StateManager state=new StateManager(loaded,StateManager.defaultPath(),Clock.systemUTC());
+                MainFrame frame=new MainFrame(state);
                 frame.setVisible(true);
-            } catch(Exception ex){
-                JOptionPane.showMessageDialog(null,"프로그램을 시작할 수 없습니다.\n"+ex.getMessage(),
-                    "시작 오류",JOptionPane.ERROR_MESSAGE);
+            }catch(Exception ex){
+                JOptionPane.showMessageDialog(null,"프로그램을 시작할 수 없습니다.\n"+ex.getMessage(),"시작 오류",JOptionPane.ERROR_MESSAGE);
             }
         });
     }

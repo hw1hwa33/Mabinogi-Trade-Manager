@@ -36,13 +36,15 @@ final class MainPanel extends JPanel {
     private final JLabel resetDate=Style.label("",12,false,Style.MUTED),
         saveStatus=Style.label("",12,false,Style.MUTED);
     private final JLabel dataNotice=Style.label("",12,false,Style.GOLD);
+    private final JButton syncButton=Style.button("데이터 갱신",false);
     private final JPanel pages=Style.panel(new CardLayout(),Style.BG);
     private final List<JButton> navButtons=new ArrayList<>();
     private final MaterialSummaryPanel summary;
     private final javax.swing.Timer timer;
     private final String month;
 
-    MainPanel(StateManager state) {
+    MainPanel(StateManager state) {this(state,()->{});}
+    MainPanel(StateManager state,Runnable syncAction) {
         super(new BorderLayout(0,8));this.state=state;
         month=state.items().stream().filter(i->i.tier()==6).findFirst().orElseThrow().rotationMonth();
         setBackground(Style.BG);setBorder(new EmptyBorder(14,20,12,20));
@@ -112,7 +114,16 @@ final class MainPanel extends JPanel {
         planControls.add(prep);planControls.add(optionRow);
         prepWeeks.addChangeListener(e->{state.setPreparationWeeks((Integer)prepWeeks.getValue());changed();});
         bottomTop.add(planControls,BorderLayout.CENTER);
-        dataNotice.setBorder(new EmptyBorder(3,3,0,3));bottomTop.add(dataNotice,BorderLayout.SOUTH);
+        dataNotice.setBorder(new EmptyBorder(3,3,0,3));
+        JPanel dataRow=Style.panel(new BorderLayout(8,0),Style.BG);
+        dataRow.add(dataNotice,BorderLayout.CENTER);
+        syncButton.setName("manual-data-refresh");
+        syncButton.setFont(Style.font(12,true));
+        syncButton.setPreferredSize(new Dimension(88,27));
+        syncButton.setToolTipText("GitHub에서 현재 교역 데이터 변경 여부 확인");
+        syncButton.addActionListener(e->syncAction.run());
+        dataRow.add(syncButton,BorderLayout.EAST);
+        bottomTop.add(dataRow,BorderLayout.SOUTH);
         top.add(bottomTop,BorderLayout.SOUTH);add(top,BorderLayout.NORTH);
         add(pages,BorderLayout.CENTER);
 
@@ -187,6 +198,7 @@ final class MainPanel extends JPanel {
     }
     String currentPage(){return selectedPage;}
     void syncStatus(String status){syncStatus=status;refreshNotice();}
+    void setSyncing(boolean busy){syncButton.setEnabled(!busy);syncButton.setText(busy?"갱신 중…":"데이터 갱신");}
     void selectPage(String page){
         selectedPage=page;
         ((CardLayout)pages.getLayout()).show(pages,page);
@@ -232,8 +244,9 @@ final class MainPanel extends JPanel {
         dataNotice.setText(outdated?"6티어 교역 데이터의 적용 기간 밖입니다. 현재 월 데이터를 확인하세요. ("+month+")":
                 "6티어 데이터: "+month+"  ·  다음 월별 갱신 확인 "+next.format(DateTimeFormatter.ofPattern("yyyy.MM.dd HH:mm"))+" KST");
         dataNotice.setToolTipText(syncStatus.isBlank()?"외부 items.csv가 있으면 수동 데이터 우선":syncStatus);
-        if (!syncStatus.isBlank()) dataNotice.setText("<html>"+dataNotice.getText()+"<br>"+syncStatus+"</html>");
+        if (!syncStatus.isBlank()) dataNotice.setText("<html>"+dataNotice.getText()+"<br>"+escapeHtml(syncStatus)+"</html>");
         dataNotice.setForeground(outdated?Style.GOLD:Style.MUTED);
     }
+    private static String escapeHtml(String value){return value.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;");}
     void stop(){timer.stop();}
 }

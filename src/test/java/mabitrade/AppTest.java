@@ -284,6 +284,66 @@ public final class AppTest {
             check(update.changed()&&RemoteData.rotation(update.items()).equals(YearMonth.of(2027,1)),"새 월 데이터 적용");
             check(RemoteData.initial(cache,items,january).equals(update.items()),"재실행 캐시 복구");
             check(RemoteData.initial(cache,items,december).equals(items),"미래 월 캐시 무시");
+            // Conditional GET and adaptive poll policy, deterministically simulated without internet.
+            Path condCache=dir.resolve("conditional.csv");
+            String tag0="W/\"dec-snapshot\"",tag1="\"jan-snapshot\"";
+            byte[] decBytes=originalCsv.getBytes(StandardCharsets.UTF_8),janBytes=nextCsv.getBytes(StandardCharsets.UTF_8);
+            var firstFetch=RemoteData.fetch(condCache,items,december,tag->{
+                check(tag.isEmpty(),"첫 요청에는 ETag 없음");
+                return new RemoteData.Response(200,tag0,"",new ByteArrayInputStream(decBytes));
+            });
+            check(!firstFetch.changed()&&Files.isRegularFile(RemoteData.tagPath(condCache)),"검증된 CSV에만 ETag 기록");
+            var cachedFetch=RemoteData.fetch(condCache,items,december,tag->{
+                check(tag.equals(tag0),"재요청에 검증된 ETag 전송");
+                return new RemoteData.Response(304,"","",new ByteArrayInputStream(new byte[0]));
+            });
+            check(!cachedFetch.changed()&&cachedFetch.status().contains("변경 없음")&&cachedFetch.items().equals(items),"304 데이터 유지");
+            var pending=RemoteData.fetch(condCache,items,january,tag->{
+                check(tag.equals(tag0),"월경계 이후에도 기존 정상 캐시 ETag 사용");
+                return new RemoteData.Response(304,"","",new ByteArrayInputStream(new byte[0]));
+            });
+            check(pending.status().contains("새 월 데이터 대기")&&!pending.changed(),"만료 상태에서 304는 새 월 대기");
+            var pending200=RemoteData.fetch(condCache,items,january,tag->new RemoteData.Response(200,tag0,"",new ByteArrayInputStream(decBytes)));
+            check(pending200.status().contains("새 월 데이터 대기"),"같은 이전 월 200도 장애 아닌 대기");
+            try{
+                RemoteData.fetch(condCache,items,january,tag->new RemoteData.Response(200,tag1,"",new ByteArrayInputStream("invalid".getBytes(StandardCharsets.UTF_8))));
+                throw new AssertionError("잘못된 새 CSV를 수용");
+            }catch(IOException expected){checks++;}
+            check(Files.readString(condCache).equals(originalCsv),"검증 실패 시 기존 CSV 보존");
+            var janFetch=RemoteData.fetch(condCache,items,january,tag->{
+                check(tag.equals(tag0),"검증 실패 때 이전 정상 ETag 유지");
+                return new RemoteData.Response(200,tag1,"",new ByteArrayInputStream(janBytes));
+            });
+            check(janFetch.changed()&&RemoteData.rotation(janFetch.items()).equals(YearMonth.of(2027,1)),"200 새 CSV 적용");
+            var jan304=RemoteData.fetch(condCache,RemoteData.initial(condCache,items,january),january,tag->{
+                check(tag.equals(tag1),"재시작 후 새로운 ETag 보존");
+                return new RemoteData.Response(304,tag1,"",new ByteArrayInputStream(new byte[0]));
+            });
+            check(!jan304.changed()&&jan304.status().contains("변경 없음"),"재실행 조건부 요청 정상");
+            // Simulate interrupted cache/metadata write or manual local editing: stale ETag must not be reused.
+            Files.writeString(condCache,originalCsv);
+            var recovered=RemoteData.fetch(condCache,janFetch.items(),january,tag->{
+                check(tag.isEmpty(),"캐시-메타 불일치 시 전체 GET");
+                return new RemoteData.Response(200,tag1,"",new ByteArrayInputStream(janBytes));
+            });
+            check(!recovered.changed()&&Files.readString(condCache).equals(nextCsv),"캐시 자동 복구");
+            RemoteData.fetch(condCache,janFetch.items(),january,tag->new RemoteData.Response(200,"","",new ByteArrayInputStream(janBytes)));
+            check(!Files.exists(RemoteData.tagPath(condCache)),"ETag 없는 200에서 이전 메타 제거");
+            try{
+                RemoteData.fetch(condCache,janFetch.items(),january,tag->new RemoteData.Response(304,"","",new ByteArrayInputStream(new byte[0])));
+                throw new AssertionError("조건 없는 304 통과");
+            }catch(IOException expected){checks++;}
+            try{
+                RemoteData.fetch(condCache,janFetch.items(),january,tag->new RemoteData.Response(429,"","1800",new ByteArrayInputStream(new byte[0])));
+                throw new AssertionError("429 통과");
+            }catch(RemoteData.HttpFailure expected){check(expected.retryAfter.equals(Duration.ofMinutes(30)),"Retry-After 헤더 해석");}
+            check(SyncSchedule.next(items,Instant.parse("2026-12-28T04:00:00Z"),0,Duration.ZERO).equals(Duration.ofHours(1)),"평상시 한 시간");
+            check(SyncSchedule.next(items,december,0,Duration.ZERO).equals(Duration.ofSeconds(1)),"월별 갱신 직전 경계 우선");
+            check(SyncSchedule.next(items,january,0,Duration.ZERO).equals(Duration.ofMinutes(5)),"만료 시 5분");
+            check(SyncSchedule.next(janFetch.items(),january,0,Duration.ZERO).equals(Duration.ofHours(1)),"갱신 후 정상 주기 복귀");
+            for(int n=1;n<=5;n++)check(SyncSchedule.next(items,january,n,Duration.ZERO).equals(Duration.ofMinutes(Math.min(60,5L<<(n-1)))),"점진적 재시도 "+n);
+            check(SyncSchedule.next(items,january,2,Duration.ofMinutes(90)).equals(Duration.ofMinutes(90)),"서버 재시도 시간 우선");
+            check(SyncSchedule.timerMillis(Duration.ofDays(999999))==Integer.MAX_VALUE,"타이머 범위 안전");
             var changedOld=items.stream().filter(i->i.region().equals("카루 숲")&&i.tier()==6).findFirst().orElseThrow();
             var changedNew=update.items().stream().filter(i->i.region().equals("카루 숲")&&i.tier()==6).findFirst().orElseThrow();
             var retainedOld=items.stream().filter(i->i.region().equals("칼리다")&&i.tier()==6).findFirst().orElseThrow();
@@ -528,6 +588,18 @@ public final class AppTest {
                         Graphics2D g=img.createGraphics();panel.printAll(g);g.dispose();
                         try{ImageIO.write(img,"png",Path.of(System.getProperty("previewSummaryPath")).toFile());}catch(IOException e){throw new UncheckedIOException(e);}
                     }
+                    JButton syncBtn=descendants(panel,JButton.class).stream().filter(b->"manual-data-refresh".equals(b.getName())).findFirst().orElseThrow();
+                    check(syncBtn.isEnabled(),"수동 데이터 갱신 버튼 활성");
+                    panel.setSyncing(true);check(!syncBtn.isEnabled(),"동시 갱신 차단");
+                    panel.setSyncing(false);
+                    int[] manualClicks={0};
+                    MainPanel refreshPanel=new MainPanel(uiState,()->manualClicks[0]++);
+                    try{
+                        refreshPanel.setSize(620,560);layoutTree(refreshPanel);
+                        JButton refreshButton=descendants(refreshPanel,JButton.class).stream().filter(b->"manual-data-refresh".equals(b.getName())).findFirst().orElseThrow();
+                        check(refreshButton.getWidth()>=refreshButton.getPreferredSize().width,"최소 화면 갱신 버튼 잘림 방지");
+                        refreshButton.doClick();check(manualClicks[0]==1,"수동 갱신 실제 클릭 콜백");
+                    }finally{refreshPanel.stop();}
                     JCheckBox skipBox=boxes.stream().filter(b->"exclude-low-tiers".equals(b.getName())).findFirst().orElseThrow();
                     check(!skipBox.isSelected(),"통합 저티어 옵션 초기값 OFF");
                     uiState.setChecked(items.get(0),items.get(0).materials().get(0),true);
