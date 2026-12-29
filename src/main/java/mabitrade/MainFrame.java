@@ -33,7 +33,7 @@ public final class MainFrame extends JFrame {
         setLocationRelativeTo(null);
         syncTimer=new javax.swing.Timer(SyncSchedule.timerMillis(SyncSchedule.NORMAL),e->sync());
         syncTimer.setRepeats(false);
-        releaseTimer=new javax.swing.Timer(60*60*1000,e->{if(state.autoProgramUpdate())checkRelease(false);});
+        releaseTimer=new javax.swing.Timer(60*60*1000,e->checkRelease(false));
         releaseTimer.start();
         updateReleasePanel();
         addWindowListener(new WindowAdapter(){
@@ -72,9 +72,12 @@ public final class MainFrame extends JFrame {
     private void releaseAction(){
         if(releaseBusy||installRoot==null)return;
         if(pending==null){checkRelease(true);return;}
-        if(JOptionPane.showConfirmDialog(this,"v"+pending.version()+" 업데이트를 적용하고 재시작할까요?\n저장한 교역 체크와 설정은 유지됩니다.\n이 배포 파일은 코드 서명되지 않았으며 GitHub SHA-256을 확인합니다.","프로그램 업데이트",JOptionPane.YES_NO_OPTION)!=JOptionPane.YES_OPTION)return;
-        releaseBusy=true;releaseMessage="설치 준비 중";updateReleasePanel();
+        // Modal dialogs dispatch other Swing events; freeze the approved candidate first.
         var release=pending;var zip=pendingZip;
+        releaseBusy=true;updateReleasePanel();
+        int decision=JOptionPane.showConfirmDialog(this,"v"+release.version()+" 업데이트를 적용하고 재시작할까요?\n저장한 교역 체크와 설정은 유지됩니다.\n이 배포 파일은 코드 서명되지 않았으며 GitHub SHA-256을 확인합니다.","프로그램 업데이트",JOptionPane.YES_NO_OPTION);
+        if(decision!=JOptionPane.YES_OPTION||closed){releaseBusy=false;if(!closed)updateReleasePanel();return;}
+        releaseMessage="설치 준비 중";updateReleasePanel();
         new SwingWorker<Path,Void>(){
             protected Path doInBackground()throws Exception{return UpdateInstaller.prepare(installRoot,zip,release);}
             protected void done(){

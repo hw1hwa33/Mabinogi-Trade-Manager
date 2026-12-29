@@ -31,10 +31,19 @@ public final class AppTest {
             try{ReleaseUpdater.parse(malformed);throw new AssertionError("잘못된 릴리즈 허용");}catch(IllegalArgumentException expected){checks++;}
         }
         check(!ReleaseUpdater.allowedRedirect(java.net.URI.create("http://github.com/a"))&&!ReleaseUpdater.allowedRedirect(java.net.URI.create("https://github.com.evil.example/a"))&&ReleaseUpdater.allowedRedirect(java.net.URI.create("https://release-assets.githubusercontent.com/a")),"HTTPS 공식 다운로드 주소 제한");
+        var connection=ReleaseUpdater.connection(java.net.URI.create("https://github.com/"),1234);
+        check(connection.getReadTimeout()==1234&&connection.getConnectTimeout()==15000&&!connection.getInstanceFollowRedirects(),"네트워크 읽기 제한 및 자동 리다이렉트 차단");
+        connection.disconnect();
+        java.util.concurrent.atomic.AtomicLong ticks=new java.util.concurrent.atomic.AtomicLong(0);
+        try(InputStream slow=ReleaseUpdater.deadline(new ByteArrayInputStream(new byte[]{7,8}),Duration.ofNanos(10),ticks::get)){
+            check(slow.read()==7,"제한 내 응답 읽기");
+            ticks.set(10);
+            try{slow.read();throw new AssertionError("본문 마감 시간 무시");}catch(java.net.SocketTimeoutException expected){checks++;}
+        }
         Path tmp=Files.createTempDirectory("release-test-");
         try{
             Path zip=tmp.resolve("good.zip");
-            List<String> entries=List.of("MabiTradeCalc.exe","app/Mabinogi-Trade-Manager.jar","app/MabiTradeCalc.cfg","runtime/bin/java.exe","runtime/lib/modules","README.txt","preview-summary.png");
+            List<String> entries=List.of("MabiTradeCalc.exe","app/Mabinogi-Trade-Manager.jar","app/MabiTradeCalc.cfg","runtime/bin/java.exe","runtime/bin/javaw.exe","runtime/lib/modules","README.txt","preview-summary.png");
             makeZip(zip,entries);
             String real=java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(zip)));
             var valid=new ReleaseUpdater.Release("2.11",parsed.url(),Files.size(zip),real);
@@ -52,6 +61,10 @@ public final class AppTest {
             check(!Files.exists(tmp.resolve("outside")),"압축 경로 이탈 방지");
             Path root=Files.createDirectory(tmp.resolve("root")),backup=Files.createDirectory(tmp.resolve("backup"));
             for(String file:entries){Path f=root.resolve(file);Files.createDirectories(f.getParent());Files.writeString(f,"old");}
+            check(ReleaseUpdater.supportsPortable(root,root.resolve("app/Mabinogi-Trade-Manager.jar"),root.resolve("runtime")),"업데이트 가능한 포터블 설치");
+            Files.delete(root.resolve("runtime/bin/javaw.exe"));
+            check(!ReleaseUpdater.supportsPortable(root,root.resolve("app/Mabinogi-Trade-Manager.jar"),root.resolve("runtime")),"javaw 없는 설치는 업데이트 비활성화");
+            Files.writeString(root.resolve("runtime/bin/javaw.exe"),"old");
             Files.writeString(root.resolve("items.csv"),"custom");Files.writeString(root.resolve("personal.txt"),"keep");
             try{UpdateInstaller.replace(root,stage,backup,()->{throw new IOException("실행 실패");});throw new AssertionError("실행 실패 무시");}catch(IOException expected){checks++;}
             check(Files.readString(root.resolve("MabiTradeCalc.exe")).equals("old"),"실패 시 이전 EXE 복구");

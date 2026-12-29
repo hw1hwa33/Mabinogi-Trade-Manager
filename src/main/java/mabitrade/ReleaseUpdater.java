@@ -1,8 +1,7 @@
 package mabitrade;
 
 import java.io.*;
-import java.net.URI;
-import java.net.http.*;
+import java.net.*;
 import java.nio.file.*;
 import java.security.*;
 import java.time.Duration;
@@ -22,11 +21,15 @@ final class ReleaseUpdater {
             if(!System.getProperty("os.name").startsWith("Windows"))return null;
             Path jar=Path.of(ReleaseUpdater.class.getProtectionDomain().getCodeSource().getLocation().toURI()).toRealPath();
             Path root=jar.getParent().getParent();
-            if(!jar.equals(root.resolve("app/Mabinogi-Trade-Manager.jar")) ||
-                    !Path.of(System.getProperty("java.home")).toRealPath().equals(root.resolve("runtime")) ||
-                    !Files.isRegularFile(root.resolve("MabiTradeCalc.exe"), LinkOption.NOFOLLOW_LINKS))return null;
-            return root;
+            return supportsPortable(root,jar,Path.of(System.getProperty("java.home")).toRealPath())?root:null;
         }catch(Exception e){return null;}
+    }
+    static boolean supportsPortable(Path root,Path jar,Path javaHome){
+        return root!=null&&root.getParent()!=null&&
+                jar.equals(root.resolve("app/Mabinogi-Trade-Manager.jar"))&&
+                javaHome.equals(root.resolve("runtime"))&&
+                Files.isRegularFile(root.resolve("MabiTradeCalc.exe"),LinkOption.NOFOLLOW_LINKS)&&
+                Files.isRegularFile(root.resolve("runtime/bin/javaw.exe"),LinkOption.NOFOLLOW_LINKS);
     }
     static int compare(String a,String b){
         int[] x=parts(a),y=parts(b);
@@ -61,15 +64,39 @@ final class ReleaseUpdater {
         return release;
     }
     static Release latest() throws Exception {
-        HttpResponse<InputStream> response=client().send(request(LATEST).header("Accept","application/vnd.github+json").build(),HttpResponse.BodyHandlers.ofInputStream());
-        try(InputStream in=response.body()){
-            if(response.statusCode()!=200)throw new IOException("GitHub HTTP "+response.statusCode());
-            byte[] b=in.readNBytes(1_000_001);if(b.length>1_000_000)throw new IOException("응답 크기 초과");
-            return parse(new String(b,java.nio.charset.StandardCharsets.UTF_8));
-        }
+        HttpURLConnection response=connection(LATEST,15_000);
+        response.setRequestProperty("Accept","application/vnd.github+json");
+        try{
+            int status=response.getResponseCode();
+            if(status!=200)throw new IOException("GitHub HTTP "+status);
+            try(InputStream in=deadline(response.getInputStream(),Duration.ofSeconds(30))){
+                byte[] b=in.readNBytes(1_000_001);if(b.length>1_000_000)throw new IOException("응답 크기 초과");
+                return parse(new String(b,java.nio.charset.StandardCharsets.UTF_8));
+            }
+        }finally{response.disconnect();}
     }
-    static HttpClient client(){return HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).followRedirects(HttpClient.Redirect.NEVER).build();}
-    static HttpRequest.Builder request(URI uri){return HttpRequest.newBuilder(uri).timeout(Duration.ofMinutes(3)).header("User-Agent","MabiTradeCalc/"+VERSION).GET();}
+    // Socket read timeout covers a server that sends headers then stops sending bytes.
+    // The total body deadline also stops a response that drips small chunks forever.
+    static HttpURLConnection connection(URI uri,int readTimeout)throws IOException{
+        HttpURLConnection c=(HttpURLConnection)uri.toURL().openConnection();
+        c.setConnectTimeout(15_000);c.setReadTimeout(readTimeout);
+        c.setInstanceFollowRedirects(false);c.setRequestMethod("GET");
+        c.setRequestProperty("User-Agent","MabiTradeCalc/"+VERSION);
+        return c;
+    }
+    static InputStream deadline(InputStream in,Duration duration){
+        return deadline(in,duration,System::nanoTime);
+    }
+    static InputStream deadline(InputStream in,Duration duration,java.util.function.LongSupplier clock){
+        long start=clock.getAsLong(),limit=duration.toNanos();
+        return new FilterInputStream(in){
+            private void check()throws SocketTimeoutException{
+                if(clock.getAsLong()-start>=limit)throw new SocketTimeoutException("응답 본문 시간 초과");
+            }
+            @Override public int read()throws IOException{check();int n=super.read();check();return n;}
+            @Override public int read(byte[] b,int off,int len)throws IOException{check();int n=super.read(b,off,len);check();return n;}
+        };
+    }
     static boolean allowedRedirect(URI uri){
         return "https".equals(uri.getScheme())&&uri.getUserInfo()==null&&(uri.getPort()==-1||uri.getPort()==443)&&
                 Set.of("github.com","release-assets.githubusercontent.com","objects.githubusercontent.com").contains(uri.getHost());
@@ -80,21 +107,24 @@ final class ReleaseUpdater {
         if(Files.isRegularFile(zip,LinkOption.NOFOLLOW_LINKS)&&verify(zip,release))return zip;
         Path temp=Files.createTempFile(directory,"release-",".part");
         try{
-            URI uri=release.url();HttpClient http=client();
+            URI uri=release.url();
             for(int i=0;i<5;i++){
                 if(!allowedRedirect(uri))throw new IOException("허용되지 않은 다운로드 주소");
-                var res=http.send(request(uri).build(),HttpResponse.BodyHandlers.ofInputStream());
-                try(InputStream in=res.body()){
-                    int status=res.statusCode();
+                HttpURLConnection response=connection(uri,15_000);
+                try{
+                    int status=response.getResponseCode();
                     if(status==301||status==302||status==303||status==307||status==308){
-                        uri=uri.resolve(res.headers().firstValue("Location").orElseThrow());continue;
+                        String location=response.getHeaderField("Location");
+                        if(location==null)throw new IOException("다운로드 위치 누락");
+                        uri=uri.resolve(location);continue;
                     }
                     if(status!=200)throw new IOException("다운로드 HTTP "+status);
-                    try(OutputStream out=Files.newOutputStream(temp)){copyBounded(in,out,release.size());}
+                    try(InputStream in=deadline(response.getInputStream(),Duration.ofMinutes(3));
+                        OutputStream out=Files.newOutputStream(temp)){copyBounded(in,out,release.size());}
                     if(!verify(temp,release))throw new IOException("파일 SHA-256 불일치");
                     Files.move(temp,zip,StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE);
                     return zip;
-                }
+                }finally{response.disconnect();}
             }
             throw new IOException("다운로드 주소 오류");
         }finally{Files.deleteIfExists(temp);}
@@ -138,7 +168,7 @@ final class ReleaseUpdater {
                 }
             }
         }
-        for(String required:List.of("MabiTradeCalc.exe","app/Mabinogi-Trade-Manager.jar","app/MabiTradeCalc.cfg","runtime/bin/java.exe","runtime/lib/modules"))
+        for(String required:List.of("MabiTradeCalc.exe","app/Mabinogi-Trade-Manager.jar","app/MabiTradeCalc.cfg","runtime/bin/java.exe","runtime/bin/javaw.exe","runtime/lib/modules"))
             if(!Files.isRegularFile(stage.resolve(required),LinkOption.NOFOLLOW_LINKS))throw new IOException("배포 구성 누락: "+required);
     }
     private static Map<?,?> map(Object o){if(o instanceof Map<?,?> m)return m;throw new IllegalArgumentException("JSON 객체");}
