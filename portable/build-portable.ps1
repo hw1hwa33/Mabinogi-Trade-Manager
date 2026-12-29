@@ -6,11 +6,10 @@ $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $appName = 'MabiTradeCalc'
-$version = '2.9'
+$version = '2.10'
 $api = 'https://api.adoptium.net/v3/assets/latest/21/hotspot?architecture=x64&image_type=jdk&os=windows&vendor=eclipse'
 $payload = Join-Path $PSScriptRoot 'payload'
-$jar = Join-Path $payload 'Mabinogi-Trade-Manager.jar'
-$testJar = Join-Path $payload 'PortableSmokeTests.jar'
+$source = Join-Path (Split-Path -Parent $PSScriptRoot) 'src'
 $output = Join-Path $PSScriptRoot 'output'
 $work = Join-Path ([IO.Path]::GetTempPath()) ('MabiPortable-' + [Guid]::NewGuid().ToString('N'))
 $pendingZip = $null
@@ -31,9 +30,9 @@ try {
     if ($cpu.Architecture -ne 9) {
         throw 'This builder targets Intel/AMD Windows x64.'
     }
-    if (-not (Test-Path -LiteralPath $jar -PathType Leaf) -or
-        -not (Test-Path -LiteralPath $testJar -PathType Leaf)) {
-        throw 'Payload files are missing. Extract the entire builder ZIP.'
+    if (-not (Test-Path -LiteralPath (Join-Path $source 'main\java') -PathType Container) -or
+        -not (Test-Path -LiteralPath (Join-Path $source 'test\java') -PathType Container)) {
+        throw 'Source files are missing. Download or clone the complete repository.'
     }
     New-Item -ItemType Directory -Path $work, $output -Force | Out-Null
 
@@ -87,9 +86,24 @@ try {
         -not (Test-Path -LiteralPath (Join-Path $runtime 'legal') -PathType Container)) {
         throw 'Runtime image is incomplete.'
     }
+    # Compile the actual checked-out source so the portable version cannot use a stale payload JAR.
+    $classes = Join-Path $work 'classes'
+    $tests = Join-Path $work 'test-classes'
+    $jar = Join-Path $work 'Mabinogi-Trade-Manager.jar'
+    New-Item -ItemType Directory -Path $classes,$tests | Out-Null
+    $mainSources = @(Get-ChildItem -LiteralPath (Join-Path $source 'main\java') -Recurse -Filter '*.java' | ForEach-Object FullName)
+    $testSources = @(Get-ChildItem -LiteralPath (Join-Path $source 'test\java') -Recurse -Filter '*.java' | ForEach-Object FullName)
+    Run-Tool -File (Join-Path $jdk 'bin\javac.exe') -Arguments (@('--release','17','-encoding','UTF-8','-d',$classes) + $mainSources)
+    Copy-Item -Path (Join-Path $source 'main\resources\*') -Destination $classes -Recurse
+    Run-Tool -File (Join-Path $jdk 'bin\javac.exe') -Arguments (@('--release','17','-encoding','UTF-8','-cp',$classes,'-d',$tests) + $testSources)
+    Run-Tool -File (Join-Path $jdk 'bin\jar.exe') -Arguments @('--create','--file',$jar,'--main-class','mabitrade.MainFrame','-C',$classes,'.')
+
     Write-Host '[4/6] Running all application regression checks on the Windows runtime...'
     Run-Tool -File (Join-Path $runtime 'bin\java.exe') -Arguments @(
-        '-ea', '-Djava.awt.headless=true', '-cp', "$jar;$testJar", 'mabitrade.AppTest'
+        '-ea', '-Djava.awt.headless=true',
+        "-DpreviewPath=$work\preview.png", "-DpreviewPlanPath=$work\preview-plan.png",
+        "-DpreviewSummaryPath=$work\preview-summary.png", "-DpreviewGroupCompactPath=$work\preview-group-compact.png",
+        '-cp', "$jar;$tests", 'mabitrade.AppTest'
     )
 
     Write-Host '[5/6] Creating a standard Windows GUI application image...'
@@ -127,6 +141,7 @@ Java는 별도 설치할 필요가 없습니다. 데이터 갱신에는 인터�
 1~5티어는 주차 × 인원수, 6티어는 현재 유효한 이번 주 × 인원수로 계산합니다.
 주간 자동 초기화는 기본 OFF이며, ON이면 1주 × 1명 모드만 초기화됩니다. 준비 체크와 확보량은 항상 직접 초기화할 때까지 유지됩니다.
 기존 체크리스트는 사용자 홈의 .mabi-trade-calc/state.properties에 저장됩니다.
+1·2티어 제외 옵션과 최신 정식 버전 자동 다운로드를 지원합니다. 설정에서 새 버전 적용 및 재시작을 선택할 수 있습니다.
 실행 파일은 별도의 코드 서명 인증서를 적용하지 않았습니다.
 동봉 Java: Eclipse Temurin $releaseName, SHA-256 $actualHash
 Java 라이선스 및 고지: runtime/legal
@@ -138,8 +153,9 @@ Eclipse Temurin은 GNU GPL v2 with Classpath Exception에 따라 제공됩니다
         download = $uri.AbsoluteUri; sha256 = $actualHash
         releasePage = $releaseUrl; modules = $modules
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $appDir 'runtime-provenance.json') -Encoding UTF8
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'payload\preview.png') -Destination (Join-Path $appDir 'preview.png')
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'payload\preview-plan.png') -Destination (Join-Path $appDir 'preview-plan.png')
+    foreach ($preview in @('preview.png','preview-plan.png','preview-summary.png','preview-group-compact.png')) {
+        Copy-Item -LiteralPath (Join-Path $work $preview) -Destination (Join-Path $appDir $preview)
+    }
 
     Write-Host '[6/6] Creating the shareable ZIP...'
     Add-Type -AssemblyName System.IO.Compression.FileSystem

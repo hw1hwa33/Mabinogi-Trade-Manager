@@ -11,6 +11,7 @@ public final class TabContentPanel extends JPanel {
     private final CardGrid grid = new CardGrid();
     private final Component filler = Box.createGlue();
     private int columns;
+    private boolean excluded;
     private final JLabel info = Style.label("",13,false,Style.MUTED);
     private final List<TradeItem> items;
     private final StateManager state;
@@ -36,10 +37,19 @@ public final class TabContentPanel extends JPanel {
         add(scroll,BorderLayout.CENTER);refresh();
     }
     void setColumns(int count) {
-        if (columns == count) return;
+        if (columns == count && excluded == state.excludeLowTiers()) return;
         columns = count;
+        excluded = state.excludeLowTiers();
+        relayout();
+    }
+    private void relayout() {
         GridBagLayout layout = (GridBagLayout) grid.getLayout();
-        for (int i = 0; i < cards.size(); i++) {
+        int visibleIndex = 0;
+        for (ItemCard card : cards) {
+            boolean visible = !state.tierExcluded(card.item);
+            card.setVisible(visible);
+            if (!visible) continue;
+            int i = visibleIndex++;
             GridBagConstraints g = new GridBagConstraints();
             g.gridx = i % columns;
             g.gridy = i / columns;
@@ -47,11 +57,11 @@ public final class TabContentPanel extends JPanel {
             g.fill = GridBagConstraints.HORIZONTAL;
             g.anchor = GridBagConstraints.NORTHWEST;
             g.insets = new Insets(0, g.gridx == 0 ? 0 : 5, 7, g.gridx == columns - 1 ? 0 : 5);
-            layout.setConstraints(cards.get(i), g);
+            layout.setConstraints(card, g);
         }
         GridBagConstraints space = new GridBagConstraints();
         space.gridx = 0;
-        space.gridy = (cards.size() + columns - 1) / columns;
+        space.gridy = (visibleIndex + columns - 1) / columns;
         space.gridwidth = columns;
         space.weightx = 1;
         space.weighty = 1;
@@ -77,16 +87,17 @@ public final class TabContentPanel extends JPanel {
     }
 
     void refresh() {
+        setColumns(columns);
         int count=items.stream().mapToInt(state::plannedExchange).sum();
         int complete=(int)items.stream().filter(state::complete).count();
-        info.setText((state.planning()?"준비 교환 ":"교환 ")+count+"개  ·  "+complete+" / "+items.size()+" 품목 확보 완료");
-        cards.forEach(ItemCard::refresh);
+        info.setText((state.planning()?"준비 교환 ":"교환 ")+count+"개  ·  "+complete+" / "+items.stream().filter(i->!state.tierExcluded(i)).count()+" 품목 확보 완료");
+        cards.stream().filter(Component::isVisible).forEach(ItemCard::refresh);
         revalidate();repaint();
     }
 
     void revealMaterial(TradeItem item,String materialName){
         for(ItemCard card:cards) card.highlight(null);
-        for(ItemCard card:cards) if(card.item.id().equals(item.id())){
+        for(ItemCard card:cards) if(card.item.id().equals(item.id())&&!state.tierExcluded(card.item)){
             card.highlight(materialName);
             // Selecting a tab and expanding a card may require a fresh layout pass.
             SwingUtilities.invokeLater(()->{

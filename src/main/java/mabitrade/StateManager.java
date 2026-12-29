@@ -19,6 +19,8 @@ public final class StateManager {
     private int preparationWeeks = 1;
     private int preparationPeople = 1;
      private boolean autoWeeklyReset;
+    private boolean excludeLowTiers;
+    private boolean autoProgramUpdate=true;
     private LocalDate week;
     private String loadWarning = "";
 
@@ -60,7 +62,12 @@ public final class StateManager {
         return true;
     }
 
+    public boolean autoProgramUpdate(){return autoProgramUpdate;}
+    public void setAutoProgramUpdate(boolean enabled){autoProgramUpdate=enabled;}
     public boolean autoWeeklyReset() { return autoWeeklyReset; }
+    public boolean excludeLowTiers() { return excludeLowTiers; }
+    public void setExcludeLowTiers(boolean enabled) { refreshWeek(); excludeLowTiers=enabled; }
+    public boolean tierExcluded(TradeItem item) { return excludeLowTiers && item.tier() <= 2; }
     public void setAutoWeeklyReset(boolean enabled) { refreshWeek(); autoWeeklyReset=enabled; }
     public int preparationWeeks() { return preparationWeeks; }
     public int preparationPeople() { return preparationPeople; }
@@ -76,6 +83,7 @@ public final class StateManager {
         preparationWeeks = weeks;
     }
      public int plannedExchange(TradeItem i) {
+        if (tierExcluded(i)) return 0;
         if (!planning()) return target(i);
         if (i.tier()==6) return rotationIsCurrent(i) ? target(i)*preparationPeople : 0;
         return target(i) * preparationWeeks * preparationPeople;
@@ -98,6 +106,7 @@ public final class StateManager {
     }
     public void setChecked(TradeItem i, TradeItem.Material m, boolean done) {
         refreshWeek();
+        if (tierExcluded(i)) return;
         if (planning()) {
             if (done && plannedExchange(i)>0) planAcquired.merge(key(i,m),required(i,m),Math::max);
             else planAcquired.remove(key(i,m));
@@ -110,9 +119,18 @@ public final class StateManager {
     public boolean complete(TradeItem i) {
         return plannedExchange(i)>0 && i.materials().stream().allMatch(m -> checked(i,m));
     }
-    public void resetChecks() { refreshWeek(); if(planning()) planAcquired.clear(); else checked.clear(); }
+    public void resetChecks() {
+        refreshWeek();
+        if (!excludeLowTiers) {
+            if(planning()) planAcquired.clear(); else checked.clear();
+            return;
+        }
+        for (TradeItem item : items) if (!tierExcluded(item)) for (TradeItem.Material m : item.materials()) {
+            if (planning()) planAcquired.remove(key(item,m)); else checked.remove(key(item,m));
+        }
+    }
     public void setAllTargets(boolean max) {
-        for (TradeItem item : items) setTarget(item, max ? item.weeklyLimit() : 0);
+        for (TradeItem item : items) if (!tierExcluded(item)) setTarget(item, max ? item.weeklyLimit() : 0);
     }
     public int exchangeTotal() { return items.stream().mapToInt(this::plannedExchange).sum(); }
     public int checkedLines() {
@@ -158,6 +176,8 @@ public final class StateManager {
         try (InputStream in = Files.newInputStream(file)) {
             p.load(in);
             autoWeeklyReset="true".equals(p.getProperty("autoWeeklyReset"));
+            excludeLowTiers="true".equals(p.getProperty("excludeLowTiers"));
+            autoProgramUpdate=!"false".equals(p.getProperty("autoProgramUpdate"));
             boolean keepWeekly=!autoWeeklyReset||week.toString().equals(p.getProperty("week"));
             preparationWeeks = parseBounded(p.getProperty("preparationWeeks","1"),MAX_WEEKS);
             preparationPeople = parseBounded(p.getProperty("preparationPeople","1"),MAX_PEOPLE);
@@ -184,6 +204,8 @@ public final class StateManager {
             preparationWeeks=1;
             preparationPeople=1;
             autoWeeklyReset=false;
+            excludeLowTiers=false;
+            autoProgramUpdate=true;
             items.forEach(item -> targets.put(item.id(), item.weeklyLimit()));
         }
     }
@@ -195,6 +217,8 @@ public final class StateManager {
         Properties p = new Properties();
         p.setProperty("week",week.toString());
         p.setProperty("autoWeeklyReset",Boolean.toString(autoWeeklyReset));
+        p.setProperty("excludeLowTiers",Boolean.toString(excludeLowTiers));
+        p.setProperty("autoProgramUpdate",Boolean.toString(autoProgramUpdate));
         p.setProperty("preparationWeeks",Integer.toString(preparationWeeks));
         p.setProperty("preparationPeople",Integer.toString(preparationPeople));
          for (TradeItem item : items) {
@@ -221,6 +245,8 @@ public final class StateManager {
         updated.checked.clear();
         updated.planAcquired.clear();
         updated.autoWeeklyReset=autoWeeklyReset;
+        updated.excludeLowTiers=excludeLowTiers;
+        updated.autoProgramUpdate=autoProgramUpdate;
         updated.preparationWeeks=preparationWeeks;
         updated.preparationPeople=preparationPeople;
          for (TradeItem item : fresh) {

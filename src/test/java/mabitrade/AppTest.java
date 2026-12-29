@@ -16,10 +16,93 @@ public final class AppTest {
     static void check(boolean condition,String message){
         if(!condition)throw new AssertionError(message);checks++;
     }
+    private static void testReleaseUpdater() throws Exception {
+        String hash="a".repeat(64);
+        String asset="{\"name\":\"MabiTradeCalc-v2.11-Windows-x64-portable.zip\",\"state\":\"uploaded\",\"size\":42,\"digest\":\"sha256:"+hash+"\",\"browser_download_url\":\""+ReleaseUpdater.REPO+"/releases/download/v2.11/MabiTradeCalc-v2.11-Windows-x64-portable.zip\"}";
+        String release="{\"draft\":false,\"prerelease\":false,\"tag_name\":\"v2.11\",\"assets\":["+asset+"],\"body\":\"untrusted release notes\"}";
+        var parsed=ReleaseUpdater.parse(release);
+        check(parsed!=null&&parsed.version().equals("2.11")&&parsed.size()==42&&parsed.digest().equals(hash),"공식 포터블 릴리즈만 선택");
+        check(ReleaseUpdater.parse(release.replace("\"prerelease\":false","\"prerelease\":true"))==null,"프리릴리즈 제외");
+        check(ReleaseUpdater.parse(release.replace("\"draft\":false","\"draft\":true"))==null,"초안 제외");
+        check(ReleaseUpdater.parse(release.replace("v2.11","v2.9"))==null,"다운그레이드 배제");
+        check(ReleaseUpdater.compare("2.10","2.9")>0&&ReleaseUpdater.compare("2.10.0","2.10")==0&&ReleaseUpdater.compare("2.10.1","2.10")>0,"숫자 버전 비교");
+        check(ReleaseUpdater.parse(release.replace("v2.11","v2.11-beta"))==null,"베타 태그 배제");
+        for(String malformed:List.of(release.replace(hash,"x"),release.replace("github.com","evil.example"),release.replace("\"size\":42","\"size\":9999999999"),release.replace(asset,asset+","+asset))){
+            try{ReleaseUpdater.parse(malformed);throw new AssertionError("잘못된 릴리즈 허용");}catch(IllegalArgumentException expected){checks++;}
+        }
+        check(!ReleaseUpdater.allowedRedirect(java.net.URI.create("http://github.com/a"))&&!ReleaseUpdater.allowedRedirect(java.net.URI.create("https://github.com.evil.example/a"))&&ReleaseUpdater.allowedRedirect(java.net.URI.create("https://release-assets.githubusercontent.com/a")),"HTTPS 공식 다운로드 주소 제한");
+        var connection=ReleaseUpdater.connection(java.net.URI.create("https://github.com/"),1234);
+        check(connection.getReadTimeout()==1234&&connection.getConnectTimeout()==15000&&!connection.getInstanceFollowRedirects(),"네트워크 읽기 제한 및 자동 리다이렉트 차단");
+        connection.disconnect();
+        java.util.concurrent.atomic.AtomicLong ticks=new java.util.concurrent.atomic.AtomicLong(0);
+        try(InputStream slow=ReleaseUpdater.deadline(new ByteArrayInputStream(new byte[]{7,8}),Duration.ofNanos(10),ticks::get)){
+            check(slow.read()==7,"제한 내 응답 읽기");
+            ticks.set(10);
+            try{slow.read();throw new AssertionError("본문 마감 시간 무시");}catch(java.net.SocketTimeoutException expected){checks++;}
+        }
+        Path tmp=Files.createTempDirectory("release-test-");
+        try{
+            Path zip=tmp.resolve("good.zip");
+            List<String> entries=List.of("MabiTradeCalc.exe","app/Mabinogi-Trade-Manager.jar","app/MabiTradeCalc.cfg","runtime/bin/java.exe","runtime/bin/javaw.exe","runtime/lib/modules","README.txt","preview-summary.png");
+            makeZip(zip,entries);
+            String real=java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(zip)));
+            var valid=new ReleaseUpdater.Release("2.11",parsed.url(),Files.size(zip),real);
+            check(ReleaseUpdater.verify(zip,valid),"배포 ZIP SHA-256 확인");
+            check(!ReleaseUpdater.verify(zip,new ReleaseUpdater.Release("2.11",parsed.url(),Files.size(zip),hash)),"위조된 해시 거부");
+            Path stage=Files.createDirectory(tmp.resolve("stage"));
+            ReleaseUpdater.extract(zip,stage);
+            check(Files.isRegularFile(stage.resolve("runtime/lib/modules")),"정상 압축 구성");
+            int j=0;
+            for(String bad:List.of("../outside","app/../../outside","app/evil:stream","app/CON.txt","app/evil ","app\\evil","app/MABINOGI-TRADE-MANAGER.JAR","other.exe")){
+                Path z=tmp.resolve("bad-"+j+".zip"),dest=Files.createDirectory(tmp.resolve("bad-"+j++));
+                var list=new ArrayList<>(entries);list.add(bad);makeZip(z,list);
+                try{ReleaseUpdater.extract(z,dest);throw new AssertionError("위험한 압축 허용 "+bad);}catch(IOException expected){checks++;}
+            }
+            check(!Files.exists(tmp.resolve("outside")),"압축 경로 이탈 방지");
+            Path root=Files.createDirectory(tmp.resolve("root")),backup=Files.createDirectory(tmp.resolve("backup"));
+            for(String file:entries){Path f=root.resolve(file);Files.createDirectories(f.getParent());Files.writeString(f,"old");}
+            check(ReleaseUpdater.supportsPortable(root,root.resolve("app/Mabinogi-Trade-Manager.jar"),root.resolve("runtime")),"업데이트 가능한 포터블 설치");
+            Files.delete(root.resolve("runtime/bin/javaw.exe"));
+            check(!ReleaseUpdater.supportsPortable(root,root.resolve("app/Mabinogi-Trade-Manager.jar"),root.resolve("runtime")),"javaw 없는 설치는 업데이트 비활성화");
+            Files.writeString(root.resolve("runtime/bin/javaw.exe"),"old");
+            Files.writeString(root.resolve("items.csv"),"custom");Files.writeString(root.resolve("personal.txt"),"keep");
+            try{UpdateInstaller.replace(root,stage,backup,()->{throw new IOException("실행 실패");});throw new AssertionError("실행 실패 무시");}catch(IOException expected){checks++;}
+            check(Files.readString(root.resolve("MabiTradeCalc.exe")).equals("old"),"실패 시 이전 EXE 복구");
+            check(Files.readString(root.resolve("app/Mabinogi-Trade-Manager.jar")).equals("old"),"실패 시 이전 앱 복구");
+            check(Files.readString(root.resolve("runtime/lib/modules")).equals("old"),"실패 시 이전 런타임 복구");
+            UpdateInstaller.replace(root,stage,backup,()->{});
+            check(Files.readString(root.resolve("MabiTradeCalc.exe")).equals("MabiTradeCalc.exe"),"정상 업데이트 교체");
+            check(Files.readString(backup.resolve("MabiTradeCalc.exe")).equals("old"),"이전 프로그램 백업");
+            check(Files.readString(root.resolve("items.csv")).equals("custom")&&Files.readString(root.resolve("personal.txt")).equals("keep"),"사용자 데이터와 별도 파일 유지");
+        }finally{try(var paths=Files.walk(tmp)){for(Path path:paths.sorted(java.util.Comparator.reverseOrder()).toList())Files.deleteIfExists(path);}}
+        String fixture=System.getProperty("releaseJsonFixture");
+        if(fixture!=null)check(ReleaseUpdater.parse(Files.readString(Path.of(fixture)))==null,"실제 이전 공개 릴리즈 무시");
+        String portable=System.getProperty("releaseZipFixture");
+        if(portable!=null){
+            Path dest=Files.createTempDirectory("portable-check-");
+            try{ReleaseUpdater.extract(Path.of(portable),dest);check(Files.isRegularFile(dest.resolve("MabiTradeCalc.exe")),"실제 포터블 ZIP 검증");}
+            finally{try(var paths=Files.walk(dest)){for(Path path:paths.sorted(java.util.Comparator.reverseOrder()).toList())Files.deleteIfExists(path);}}
+        }
+    }
+    private static void makeZip(Path path,List<String> names)throws IOException{
+        try(var out=new java.util.zip.ZipOutputStream(Files.newOutputStream(path))){
+            for(String n:names){out.putNextEntry(new java.util.zip.ZipEntry(n));out.write(n.getBytes(StandardCharsets.UTF_8));out.closeEntry();}
+        }
+    }
     public static void main(String[] args) throws Exception {
+        testReleaseUpdater();
         List<TradeItem> items;
         try(InputStream in=AppTest.class.getResourceAsStream("/items.csv")){items=CSVDataProvider.load(in);}
         check(items.size()==24,"24 교역품");
+        Path updateState=Files.createTempFile("update-setting-",".properties");
+        try{
+            var st=new StateManager(items,updateState,Clock.systemUTC());
+            check(st.autoProgramUpdate(),"자동 다운로드 기본 ON");
+            st.setAutoProgramUpdate(false);st.save();
+            check(!new StateManager(items,updateState,Clock.systemUTC()).autoProgramUpdate(),"자동 다운로드 OFF 저장·복원");
+            check(!st.withItems(items).autoProgramUpdate(),"CSV 교체 시 자동 다운로드 설정 보존");
+        }finally{Files.deleteIfExists(updateState);}
+
         List<Image> appIcons = MainFrame.appIcons();
         List<Integer> iconSizes = List.of(16, 24, 32, 48, 64, 128, 256);
         check(appIcons.size() == iconSizes.size(), "창 아이콘 7종");
@@ -284,6 +367,66 @@ public final class AppTest {
             check(update.changed()&&RemoteData.rotation(update.items()).equals(YearMonth.of(2027,1)),"새 월 데이터 적용");
             check(RemoteData.initial(cache,items,january).equals(update.items()),"재실행 캐시 복구");
             check(RemoteData.initial(cache,items,december).equals(items),"미래 월 캐시 무시");
+            // Conditional GET and adaptive poll policy, deterministically simulated without internet.
+            Path condCache=dir.resolve("conditional.csv");
+            String tag0="W/\"dec-snapshot\"",tag1="\"jan-snapshot\"";
+            byte[] decBytes=originalCsv.getBytes(StandardCharsets.UTF_8),janBytes=nextCsv.getBytes(StandardCharsets.UTF_8);
+            var firstFetch=RemoteData.fetch(condCache,items,december,tag->{
+                check(tag.isEmpty(),"첫 요청에는 ETag 없음");
+                return new RemoteData.Response(200,tag0,"",new ByteArrayInputStream(decBytes));
+            });
+            check(!firstFetch.changed()&&Files.isRegularFile(RemoteData.tagPath(condCache)),"검증된 CSV에만 ETag 기록");
+            var cachedFetch=RemoteData.fetch(condCache,items,december,tag->{
+                check(tag.equals(tag0),"재요청에 검증된 ETag 전송");
+                return new RemoteData.Response(304,"","",new ByteArrayInputStream(new byte[0]));
+            });
+            check(!cachedFetch.changed()&&cachedFetch.status().contains("변경 없음")&&cachedFetch.items().equals(items),"304 데이터 유지");
+            var pending=RemoteData.fetch(condCache,items,january,tag->{
+                check(tag.equals(tag0),"월경계 이후에도 기존 정상 캐시 ETag 사용");
+                return new RemoteData.Response(304,"","",new ByteArrayInputStream(new byte[0]));
+            });
+            check(pending.status().contains("새 월 데이터 대기")&&!pending.changed(),"만료 상태에서 304는 새 월 대기");
+            var pending200=RemoteData.fetch(condCache,items,january,tag->new RemoteData.Response(200,tag0,"",new ByteArrayInputStream(decBytes)));
+            check(pending200.status().contains("새 월 데이터 대기"),"같은 이전 월 200도 장애 아닌 대기");
+            try{
+                RemoteData.fetch(condCache,items,january,tag->new RemoteData.Response(200,tag1,"",new ByteArrayInputStream("invalid".getBytes(StandardCharsets.UTF_8))));
+                throw new AssertionError("잘못된 새 CSV를 수용");
+            }catch(IOException expected){checks++;}
+            check(Files.readString(condCache).equals(originalCsv),"검증 실패 시 기존 CSV 보존");
+            var janFetch=RemoteData.fetch(condCache,items,january,tag->{
+                check(tag.equals(tag0),"검증 실패 때 이전 정상 ETag 유지");
+                return new RemoteData.Response(200,tag1,"",new ByteArrayInputStream(janBytes));
+            });
+            check(janFetch.changed()&&RemoteData.rotation(janFetch.items()).equals(YearMonth.of(2027,1)),"200 새 CSV 적용");
+            var jan304=RemoteData.fetch(condCache,RemoteData.initial(condCache,items,january),january,tag->{
+                check(tag.equals(tag1),"재시작 후 새로운 ETag 보존");
+                return new RemoteData.Response(304,tag1,"",new ByteArrayInputStream(new byte[0]));
+            });
+            check(!jan304.changed()&&jan304.status().contains("변경 없음"),"재실행 조건부 요청 정상");
+            // Simulate interrupted cache/metadata write or manual local editing: stale ETag must not be reused.
+            Files.writeString(condCache,originalCsv);
+            var recovered=RemoteData.fetch(condCache,janFetch.items(),january,tag->{
+                check(tag.isEmpty(),"캐시-메타 불일치 시 전체 GET");
+                return new RemoteData.Response(200,tag1,"",new ByteArrayInputStream(janBytes));
+            });
+            check(!recovered.changed()&&Files.readString(condCache).equals(nextCsv),"캐시 자동 복구");
+            RemoteData.fetch(condCache,janFetch.items(),january,tag->new RemoteData.Response(200,"","",new ByteArrayInputStream(janBytes)));
+            check(!Files.exists(RemoteData.tagPath(condCache)),"ETag 없는 200에서 이전 메타 제거");
+            try{
+                RemoteData.fetch(condCache,janFetch.items(),january,tag->new RemoteData.Response(304,"","",new ByteArrayInputStream(new byte[0])));
+                throw new AssertionError("조건 없는 304 통과");
+            }catch(IOException expected){checks++;}
+            try{
+                RemoteData.fetch(condCache,janFetch.items(),january,tag->new RemoteData.Response(429,"","1800",new ByteArrayInputStream(new byte[0])));
+                throw new AssertionError("429 통과");
+            }catch(RemoteData.HttpFailure expected){check(expected.retryAfter.equals(Duration.ofMinutes(30)),"Retry-After 헤더 해석");}
+            check(SyncSchedule.next(items,Instant.parse("2026-12-28T04:00:00Z"),0,Duration.ZERO).equals(Duration.ofHours(1)),"평상시 한 시간");
+            check(SyncSchedule.next(items,december,0,Duration.ZERO).equals(Duration.ofSeconds(1)),"월별 갱신 직전 경계 우선");
+            check(SyncSchedule.next(items,january,0,Duration.ZERO).equals(Duration.ofMinutes(5)),"만료 시 5분");
+            check(SyncSchedule.next(janFetch.items(),january,0,Duration.ZERO).equals(Duration.ofHours(1)),"갱신 후 정상 주기 복귀");
+            for(int n=1;n<=5;n++)check(SyncSchedule.next(items,january,n,Duration.ZERO).equals(Duration.ofMinutes(Math.min(60,5L<<(n-1)))),"점진적 재시도 "+n);
+            check(SyncSchedule.next(items,january,2,Duration.ofMinutes(90)).equals(Duration.ofMinutes(90)),"서버 재시도 시간 우선");
+            check(SyncSchedule.timerMillis(Duration.ofDays(999999))==Integer.MAX_VALUE,"타이머 범위 안전");
             var changedOld=items.stream().filter(i->i.region().equals("카루 숲")&&i.tier()==6).findFirst().orElseThrow();
             var changedNew=update.items().stream().filter(i->i.region().equals("카루 숲")&&i.tier()==6).findFirst().orElseThrow();
             var retainedOld=items.stream().filter(i->i.region().equals("칼리다")&&i.tier()==6).findFirst().orElseThrow();
@@ -298,6 +441,43 @@ public final class AppTest {
             check(migrated.target(changedNew)==changedNew.weeklyLimit()&&!migrated.checked(changedNew,changedNew.materials().get(0)),"변경 품목 초기화");
             check(new StateManager(update.items(),dir.resolve("migration.properties"),Clock.fixed(january,ZoneOffset.UTC)).target(first)==2,"갱신 후 상태 저장");
 
+            // Temporarily excluding low-tier items must not erase their independent weekly or preparation state.
+            StateManager skip=new StateManager(items,dir.resolve("skip.properties"),Clock.fixed(Instant.parse("2026-12-27T04:00:00Z"),ZoneOffset.UTC));
+            TradeItem low=items.stream().filter(i->i.tier()==1).findFirst().orElseThrow();
+            TradeItem high=items.stream().filter(i->i.tier()==3).findFirst().orElseThrow();
+            var lm=low.materials().get(0); var hm=high.materials().get(0);
+            check(!skip.excludeLowTiers(),"기존 사용자 저티어 제외 기본 OFF");
+            skip.setTarget(low,20);
+            skip.setChecked(low,lm,true);
+            skip.setChecked(high,hm,true);
+            skip.setExcludeLowTiers(true);
+            check(skip.exchangeTotal()==93&&skip.totalLines()==items.stream().filter(i->i.tier()>2).mapToInt(i->i.materials().size()).sum(),"1~2티어 제외 전체 교환·진행 항목");
+            check(skip.target(low)==20&&skip.plannedExchange(low)==0&&skip.required(low,lm)==0&&!skip.checked(low,lm),"저티어 원수량 보존 및 계산 제외");
+            check(skip.materialSources(lm.name()).isEmpty()&&skip.totals().stream().noneMatch(m->m.name().equals(lm.name())),"전체재료 및 역탐색 제외");
+            skip.setChecked(low,lm,false);
+            skip.resetChecks();check(!skip.checked(high,hm),"현재 포함 티어 주간 체크 초기화");
+            skip.setAllTargets(true);
+            check(skip.target(low)==20,"전체 최대 수량은 숨겨진 티어에 영향 없음");
+            skip.setExcludeLowTiers(false);check(skip.checked(low,lm)&&skip.target(low)==20,"OFF 시 기존 주간 수량·체크 복원");
+            skip.setPreparationWeeks(26);skip.setPreparationPeople(4);
+            skip.setChecked(low,lm,true);skip.setChecked(high,hm,true);
+            skip.setExcludeLowTiers(true);
+            check(skip.exchangeTotal()==(84*26+9)*4&&skip.required(low,lm)==0,"26주 4명 저티어 제외");
+            skip.setAllTargets(false);check(skip.target(low)==20&&skip.target(high)==0,"일괄 제외 숨겨진 티어 수량 보존");
+            skip.setAllTargets(true);skip.resetChecks();
+            skip.save();
+            StateManager skippedReloaded=new StateManager(items,dir.resolve("skip.properties"),Clock.fixed(Instant.parse("2026-12-27T04:00:00Z"),ZoneOffset.UTC));
+            check(skippedReloaded.excludeLowTiers()&&skippedReloaded.exchangeTotal()==(84*26+9)*4,"제외 옵션 재시작 저장");
+            StateManager skippedUpdated=skippedReloaded.withItems(items);
+            check(skippedUpdated.excludeLowTiers()&&skippedUpdated.target(low)==20,"데이터 갱신 후 옵션과 원수량 유지");
+            skippedUpdated.setExcludeLowTiers(false);
+            check(skippedUpdated.checked(low,lm)&&!skippedUpdated.checked(high,hm),"준비 체크 보존 및 포함 티어 초기화");
+            skippedUpdated.setPreparationWeeks(1);skippedUpdated.setPreparationPeople(1);
+            check(skippedUpdated.checked(low,lm),"주간과 준비 체크 모두 유지");
+            skippedUpdated.setExcludeLowTiers(true);skippedUpdated.setAutoWeeklyReset(true);skippedUpdated.save();
+            StateManager nextSkip=new StateManager(items,dir.resolve("skip.properties"),Clock.fixed(Instant.parse("2026-12-31T04:00:00Z"),ZoneOffset.UTC));
+            nextSkip.setExcludeLowTiers(false);
+            check(!nextSkip.checked(low,lm),"주간 자동 초기화 설정은 숨김 여부와 독립");
             // Build the actual Swing content on the EDT in headless mode and exercise controls.
             SwingUtilities.invokeAndWait(()->{
                 Style.install();
@@ -314,7 +494,7 @@ public final class AppTest {
                     List<JLabel> imageLabels=descendants(panel,JLabel.class).stream().filter(l->"trade-icon".equals(l.getName())).toList();
                     check(imageLabels.size()==24&&imageLabels.stream().allMatch(l->l.getIcon()!=null&&l.getIcon().getIconWidth()==46),"24개 교역품 카드에 이미지 표시");
                     List<JCheckBox> boxes=descendants(panel,JCheckBox.class);
-                    check(boxes.size()==59,"24종의 57 재료 체크 + 재료 필터 + 자동 초기화");
+                    check(boxes.size()==60,"24종의 57 재료 체크 + 재료 필터 + 자동 초기화 + 저티어 제외");
                     JCheckBox auto=boxes.stream().filter(b->"auto-weekly-reset".equals(b.getName())).findFirst().orElseThrow();
                     check(!auto.isSelected()&&!uiState.autoWeeklyReset(),"기본 자동 초기화 OFF");
                     auto.doClick();check(uiState.autoWeeklyReset(),"자동 초기화 ON UI");
@@ -491,6 +671,46 @@ public final class AppTest {
                         Graphics2D g=img.createGraphics();panel.printAll(g);g.dispose();
                         try{ImageIO.write(img,"png",Path.of(System.getProperty("previewSummaryPath")).toFile());}catch(IOException e){throw new UncheckedIOException(e);}
                     }
+                    JButton settings=descendants(panel,JButton.class).stream().filter(b->"settings-menu".equals(b.getName())).findFirst().orElseThrow();
+                    check(settings.isVisible(),"간단한 설정 버튼");
+                    JMenuItem syncBtn=descendants(panel.settingsMenu(),JMenuItem.class).stream().filter(b->"manual-data-refresh".equals(b.getName())).findFirst().orElseThrow();
+                    check(syncBtn.isEnabled(),"설정 메뉴의 수동 데이터 확인");
+                    panel.setSyncing(true);check(!syncBtn.isEnabled(),"동시 갱신 차단");
+                    panel.setSyncing(false);
+                    int[] manualClicks={0};
+                    MainPanel refreshPanel=new MainPanel(uiState,()->manualClicks[0]++);
+                    try{
+                        refreshPanel.setSize(620,560);layoutTree(refreshPanel);
+                        JMenuItem refreshButton=descendants(refreshPanel.settingsMenu(),JMenuItem.class).stream().filter(b->"manual-data-refresh".equals(b.getName())).findFirst().orElseThrow();
+                        refreshButton.doClick();check(manualClicks[0]==1,"수동 갱신 실제 클릭 콜백");
+                    }finally{refreshPanel.stop();}
+                    JCheckBox skipBox=boxes.stream().filter(b->"exclude-low-tiers".equals(b.getName())).findFirst().orElseThrow();
+                    check(!skipBox.isSelected(),"통합 저티어 옵션 초기값 OFF");
+                    uiState.setChecked(items.get(0),items.get(0).materials().get(0),true);
+                    panel.refresh();skipBox.doClick();layoutTree(panel);
+                    check(uiState.excludeLowTiers()&&uiState.exchangeTotal()==93,"UI 통합 토글 ON");
+                    check(table.getRowCount()==40&&summaryPanel.remainingText().indexOf("새우 조련 미끼")==-1,"전체 재료 표 및 복사에서 제외");
+                    for(String region:CSVDataProvider.REGIONS) {
+                        panel.selectPage(region);layoutTree(panel);
+                        check(imageLabels.stream().filter(l->visibleWithin(l,panel)).count()==4,"교역소별 3~6티어 표시");
+                        JPanel grid=descendants(panel,JPanel.class).stream().filter(g->"trade-grid".equals(g.getName())&&visibleWithin(g,panel)).findFirst().orElseThrow();
+                        List<Component> visibleCards=java.util.Arrays.stream(grid.getComponents()).filter(c->"trade-card".equals(c.getName())&&c.isVisible()).toList();
+                        check(visibleCards.size()==4&&((GridBagLayout)grid.getLayout()).getConstraints(visibleCards.get(0)).gridy==0,"빈 행 없이 상단부터 표시");
+                    }
+                    firstNav.doClick();panel.setSize(1140,860);layoutTree(panel);
+                    renderPreview(panel,"previewSkipPath");
+                    panel.setSize(620,560);layoutTree(panel);
+                    check(skipBox.getWidth()>=skipBox.getPreferredSize().width&&skipBox.getY()+skipBox.getHeight()<=skipBox.getParent().getHeight(),"최소 화면 제외 체크박스 잘림 없음");
+                    renderPreview(panel,"previewSkipCompactPath");
+                    summary.doClick();layoutTree(panel);renderPreview(panel,"previewSkipSummaryPath");
+                    weeks.setValue(26);people.setValue(4);layoutTree(panel);
+                    check(uiState.exchangeTotal()==(84*26+9)*4&&table.getRowCount()==40,"공동 준비 화면에 제외 연동");
+                    skipBox.doClick();layoutTree(panel);
+                    check(table.getRowCount()==56&&uiState.checked(items.get(0),items.get(0).materials().get(0))==false,"공동 준비 확보량 부족 상태 복원");
+                    people.setValue(1);weeks.setValue(1);
+                    check(uiState.checked(items.get(0),items.get(0).materials().get(0))&&uiState.exchangeTotal()==253,"주간 상태 및 전체 수량 복귀");
+                    firstNav.doClick();layoutTree(panel);
+                    check(imageLabels.stream().filter(l->visibleWithin(l,panel)).count()==6,"저티어 카드 재표시");
                 }finally{panel.stop();}
             });
         } finally {
