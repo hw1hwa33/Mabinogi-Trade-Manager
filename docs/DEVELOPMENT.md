@@ -15,7 +15,7 @@ JDK 17 이상(21 권장)에서 실행합니다.
 
 빌드 스크립트는 컴파일, 자동 검증, JAR 패키징을 수행합니다. 빌드 산출물은 `dist/Mabinogi-Trade-Manager.jar`입니다.
 
-배포용 포터블 ZIP은 Windows에서 `portable/build-portable.bat`을 사용합니다. 공식 Eclipse Temurin 21 Windows x64 JDK ZIP의 SHA-256 확인, 축소 런타임 구성, 검증 및 jpackage 패키징을 수행합니다. `portable/output/`에서 결과물을 확인합니다. 자세한 사항은 [포터블 빌더 안내](../portable/README.txt)를 참고합니다.
+배포용 포터블 ZIP은 Windows에서 `portable/build-portable.bat`을 사용합니다. 공식 Eclipse Temurin 21 Windows x64 JDK ZIP의 SHA-256 확인, 소스 컴파일, 축소 런타임 구성, 검증 및 jpackage 패키징을 수행합니다. `portable/output/`에서 결과물을 확인합니다. 자세한 사항은 [포터블 빌더 안내](../portable/README.txt)를 참고합니다.
 
 ## 구조
 
@@ -71,11 +71,11 @@ region,tier,trade_item,weekly_limit,material,quantity_per_exchange,weekly_requir
 - GitHub가 제공한 파일 크기·SHA-256을 확인하며, HTTPS와 공식 다운로드 CDN으로만 연결합니다. 파일 무결성 확인이지 코드 서명이나 제작자 인증을 대체하지 않습니다.
 - 압축 경로·중복 항목·크기·필수 파일을 검증한 뒤, 사용자가 설정에서 적용 및 재시작을 승인할 때 기존 런타임을 복사한 별도 프로세스로 교체합니다. 관리자 권한을 요구하지 않습니다.
 - 교체 대상은 EXE, app/runtime 및 배포용 문서·미리보기로 제한합니다. 기존 파일은 설치 폴더 옆 .MabiTradeCalc-update-*/backup에 백업됩니다. 교체 또는 실행 시작 실패 시 복구를 시도합니다. 사용자 홈의 체크 상태, 수동 items.csv와 사용자 img 폴더는 교체하지 않습니다.
-- 미서명 프로그램이므로 Windows 실기 테스트 전에는 정식 배포하지 않습니다.
+- 미서명 프로그램이므로 새 배포판은 Windows 실기와 악성코드 검사를 거쳐 공개합니다.
 
 ## 검증
 
 - 정식 배포판 v2.9: Windows 축소 Java 런타임에서 회귀 검증 489개 통과.
-- v2.10 검토 브랜치: Linux Java 21 환경에서 회귀 검증 585개 및 실제 이전 릴리즈 JSON·ZIP 검증 2개 통과. 원격 CSV의 ETag와 조건부 304 응답을 확인했습니다. 추가된 1·2티어 제외 옵션은 기존 수량·확보 상태를 보존하며 전체 집계·복사 및 준비 계획에 반영됩니다. Windows 축소 Java 런타임에서 585개 회귀 검증과 실제 업데이트 ZIP 검사 1개를 통과했습니다. GitHub 정식 릴리즈 실제 조회·다운로드·SHA-256·캐시를 검증했고, 별도 테스트용 폴더에서 업데이트 교체 후 EXE 창 재실행과 사용자 파일 보존을 확인했습니다. 정식 릴리즈는 별도 진행합니다.
+- 정식 배포판 v2.10: Linux Java 21 환경에서 회귀 검증 585개 및 실제 이전 릴리즈 JSON·ZIP 검증 2개 통과. 원격 CSV의 ETag와 조건부 304 응답을 확인했습니다. 추가된 1·2티어 제외 옵션은 기존 수량·확보 상태를 보존하며 전체 집계·복사 및 준비 계획에 반영됩니다. Windows 축소 Java 런타임에서 585개 회귀 검증과 실제 업데이트 ZIP 검사 1개를 통과했습니다. GitHub 정식 릴리즈 실제 조회·다운로드·SHA-256·캐시를 검증했고, 별도 테스트용 폴더에서 업데이트 교체 후 EXE 창 재실행과 사용자 파일 보존을 확인했습니다. 배포 ZIP과 앱 폴더에서 Microsoft Defender 위협 0건을 확인했습니다.
 
 변경된 기능은 [Releases](https://github.com/hw1hwa33/Mabinogi-Trade-Manager/releases)에서 배포판별로 확인할 수 있습니다.
