@@ -15,11 +15,17 @@ public final class MainFrame extends JFrame {
     private int failures;
     private Instant blockedUntil=Instant.MIN;
     private boolean closed;
+    private final Path installRoot=ReleaseUpdater.installRoot();
+    private final javax.swing.Timer releaseTimer;
+    private boolean releaseBusy;
+    private ReleaseUpdater.Release pending;
+    private Path pendingZip;
+    private String releaseMessage="프로그램 업데이트 대기";
     public MainFrame(StateManager state){
         super("Mabinogi Trade Manager");
         setIconImages(appIcons());
         this.state=state;
-        panel=new MainPanel(state,this::sync);
+        panel=createPanel();
         setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
         setContentPane(panel);setMinimumSize(new Dimension(620,560));
         Rectangle bounds=GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
@@ -27,11 +33,64 @@ public final class MainFrame extends JFrame {
         setLocationRelativeTo(null);
         syncTimer=new javax.swing.Timer(SyncSchedule.timerMillis(SyncSchedule.NORMAL),e->sync());
         syncTimer.setRepeats(false);
+        releaseTimer=new javax.swing.Timer(60*60*1000,e->{if(state.autoProgramUpdate())checkRelease(false);});
+        releaseTimer.start();
+        updateReleasePanel();
         addWindowListener(new WindowAdapter(){
-            public void windowClosed(WindowEvent e){closed=true;panel.stop();syncTimer.stop();}
+            public void windowClosed(WindowEvent e){closed=true;panel.stop();syncTimer.stop();releaseTimer.stop();}
             public void windowActivated(WindowEvent e){panel.checkWeek();}
         });
         sync();
+        if(state.autoProgramUpdate())checkRelease(false);
+    }
+    private MainPanel createPanel(){
+        return new MainPanel(state,this::sync,this::releaseAction,()->{if(state.autoProgramUpdate())checkRelease(false);});
+    }
+    private void updateReleasePanel(){
+        panel.releaseStatus(installRoot==null?"Windows 포터블 버전에서 지원":releaseMessage,pending!=null&&!releaseBusy,releaseBusy,installRoot!=null);
+    }
+    private void checkRelease(boolean manual){
+        if(closed||releaseBusy||installRoot==null||(!manual&&!state.autoProgramUpdate()))return;
+        releaseBusy=true;releaseMessage="새 정식 버전 확인 중";updateReleasePanel();
+        new SwingWorker<ReleaseUpdater.Release,Void>(){
+            Path zip;
+            protected ReleaseUpdater.Release doInBackground()throws Exception{
+                var release=ReleaseUpdater.latest();
+                if(release!=null)zip=ReleaseUpdater.download(release,StateManager.defaultPath().getParent().resolve("updates"));
+                return release;
+            }
+            protected void done(){
+                releaseBusy=false;if(closed)return;
+                try{
+                    pending=get();pendingZip=zip;
+                    releaseMessage=pending==null?"최신 정식 버전 사용 중":"v"+pending.version()+" 다운로드 완료";
+                }catch(Exception e){releaseMessage=pending==null?"업데이트 확인 실패 · 기존 프로그램 유지":"v"+pending.version()+" 다운로드 완료 · 최신 확인 실패";}
+                updateReleasePanel();
+            }
+        }.execute();
+    }
+    private void releaseAction(){
+        if(releaseBusy||installRoot==null)return;
+        if(pending==null){checkRelease(true);return;}
+        if(JOptionPane.showConfirmDialog(this,"v"+pending.version()+" 업데이트를 적용하고 재시작할까요?\n저장한 교역 체크와 설정은 유지됩니다.\n이 배포 파일은 코드 서명되지 않았으며 GitHub SHA-256을 확인합니다.","프로그램 업데이트",JOptionPane.YES_NO_OPTION)!=JOptionPane.YES_OPTION)return;
+        releaseBusy=true;releaseMessage="설치 준비 중";updateReleasePanel();
+        var release=pending;var zip=pendingZip;
+        new SwingWorker<Path,Void>(){
+            protected Path doInBackground()throws Exception{return UpdateInstaller.prepare(installRoot,zip,release);}
+            protected void done(){
+                releaseBusy=false;if(closed)return;
+                try{
+                    Path work=get();
+                    state.save();
+                    UpdateInstaller.start(installRoot,work);
+                    dispose();
+                    System.exit(0);
+                }catch(Exception e){
+                    releaseMessage="설치 준비 실패 · 기존 프로그램 유지";updateReleasePanel();
+                    JOptionPane.showMessageDialog(MainFrame.this,releaseMessage+"\n"+e.getMessage(),"프로그램 업데이트",JOptionPane.WARNING_MESSAGE);
+                }
+            }
+        }.execute();
     }
     private void schedule(Duration retryAfter){
         if(closed)return;
@@ -76,7 +135,7 @@ public final class MainFrame extends JFrame {
                     if(update.changed()){
                         var fresh=state.withItems(update.items());
                         String page=panel.currentPage();
-                        panel.stop();state=fresh;panel=new MainPanel(fresh,MainFrame.this::sync);
+                        panel.stop();state=fresh;panel=createPanel();updateReleasePanel();
                         panel.selectPage(page);setContentPane(panel);revalidate();repaint();
                     }
                     failures=0;blockedUntil=Instant.MIN;

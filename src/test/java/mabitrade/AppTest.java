@@ -16,10 +16,80 @@ public final class AppTest {
     static void check(boolean condition,String message){
         if(!condition)throw new AssertionError(message);checks++;
     }
+    private static void testReleaseUpdater() throws Exception {
+        String hash="a".repeat(64);
+        String asset="{\"name\":\"MabiTradeCalc-v2.11-Windows-x64-portable.zip\",\"state\":\"uploaded\",\"size\":42,\"digest\":\"sha256:"+hash+"\",\"browser_download_url\":\""+ReleaseUpdater.REPO+"/releases/download/v2.11/MabiTradeCalc-v2.11-Windows-x64-portable.zip\"}";
+        String release="{\"draft\":false,\"prerelease\":false,\"tag_name\":\"v2.11\",\"assets\":["+asset+"],\"body\":\"untrusted release notes\"}";
+        var parsed=ReleaseUpdater.parse(release);
+        check(parsed!=null&&parsed.version().equals("2.11")&&parsed.size()==42&&parsed.digest().equals(hash),"공식 포터블 릴리즈만 선택");
+        check(ReleaseUpdater.parse(release.replace("\"prerelease\":false","\"prerelease\":true"))==null,"프리릴리즈 제외");
+        check(ReleaseUpdater.parse(release.replace("\"draft\":false","\"draft\":true"))==null,"초안 제외");
+        check(ReleaseUpdater.parse(release.replace("v2.11","v2.9"))==null,"다운그레이드 배제");
+        check(ReleaseUpdater.compare("2.10","2.9")>0&&ReleaseUpdater.compare("2.10.0","2.10")==0&&ReleaseUpdater.compare("2.10.1","2.10")>0,"숫자 버전 비교");
+        check(ReleaseUpdater.parse(release.replace("v2.11","v2.11-beta"))==null,"베타 태그 배제");
+        for(String malformed:List.of(release.replace(hash,"x"),release.replace("github.com","evil.example"),release.replace("\"size\":42","\"size\":9999999999"),release.replace(asset,asset+","+asset))){
+            try{ReleaseUpdater.parse(malformed);throw new AssertionError("잘못된 릴리즈 허용");}catch(IllegalArgumentException expected){checks++;}
+        }
+        check(!ReleaseUpdater.allowedRedirect(java.net.URI.create("http://github.com/a"))&&!ReleaseUpdater.allowedRedirect(java.net.URI.create("https://github.com.evil.example/a"))&&ReleaseUpdater.allowedRedirect(java.net.URI.create("https://release-assets.githubusercontent.com/a")),"HTTPS 공식 다운로드 주소 제한");
+        Path tmp=Files.createTempDirectory("release-test-");
+        try{
+            Path zip=tmp.resolve("good.zip");
+            List<String> entries=List.of("MabiTradeCalc.exe","app/Mabinogi-Trade-Manager.jar","app/MabiTradeCalc.cfg","runtime/bin/java.exe","runtime/lib/modules","README.txt");
+            makeZip(zip,entries);
+            String real=java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(zip)));
+            var valid=new ReleaseUpdater.Release("2.11",parsed.url(),Files.size(zip),real);
+            check(ReleaseUpdater.verify(zip,valid),"배포 ZIP SHA-256 확인");
+            check(!ReleaseUpdater.verify(zip,new ReleaseUpdater.Release("2.11",parsed.url(),Files.size(zip),hash)),"위조된 해시 거부");
+            Path stage=Files.createDirectory(tmp.resolve("stage"));
+            ReleaseUpdater.extract(zip,stage);
+            check(Files.isRegularFile(stage.resolve("runtime/lib/modules")),"정상 압축 구성");
+            int j=0;
+            for(String bad:List.of("../outside","app/../../outside","app/evil:stream","app/CON.txt","app/evil ","app\\evil","app/MABINOGI-TRADE-MANAGER.JAR","other.exe")){
+                Path z=tmp.resolve("bad-"+j+".zip"),dest=Files.createDirectory(tmp.resolve("bad-"+j++));
+                var list=new ArrayList<>(entries);list.add(bad);makeZip(z,list);
+                try{ReleaseUpdater.extract(z,dest);throw new AssertionError("위험한 압축 허용 "+bad);}catch(IOException expected){checks++;}
+            }
+            check(!Files.exists(tmp.resolve("outside")),"압축 경로 이탈 방지");
+            Path root=Files.createDirectory(tmp.resolve("root")),backup=Files.createDirectory(tmp.resolve("backup"));
+            for(String file:entries){Path f=root.resolve(file);Files.createDirectories(f.getParent());Files.writeString(f,"old");}
+            Files.writeString(root.resolve("items.csv"),"custom");Files.writeString(root.resolve("personal.txt"),"keep");
+            try{UpdateInstaller.replace(root,stage,backup,()->{throw new IOException("실행 실패");});throw new AssertionError("실행 실패 무시");}catch(IOException expected){checks++;}
+            check(Files.readString(root.resolve("MabiTradeCalc.exe")).equals("old"),"실패 시 이전 EXE 복구");
+            check(Files.readString(root.resolve("app/Mabinogi-Trade-Manager.jar")).equals("old"),"실패 시 이전 앱 복구");
+            check(Files.readString(root.resolve("runtime/lib/modules")).equals("old"),"실패 시 이전 런타임 복구");
+            UpdateInstaller.replace(root,stage,backup,()->{});
+            check(Files.readString(root.resolve("MabiTradeCalc.exe")).equals("MabiTradeCalc.exe"),"정상 업데이트 교체");
+            check(Files.readString(backup.resolve("MabiTradeCalc.exe")).equals("old"),"이전 프로그램 백업");
+            check(Files.readString(root.resolve("items.csv")).equals("custom")&&Files.readString(root.resolve("personal.txt")).equals("keep"),"사용자 데이터와 별도 파일 유지");
+        }finally{try(var paths=Files.walk(tmp)){for(Path path:paths.sorted(java.util.Comparator.reverseOrder()).toList())Files.deleteIfExists(path);}}
+        String fixture=System.getProperty("releaseJsonFixture");
+        if(fixture!=null)check(ReleaseUpdater.parse(Files.readString(Path.of(fixture)))==null,"실제 이전 공개 릴리즈 무시");
+        String portable=System.getProperty("releaseZipFixture");
+        if(portable!=null){
+            Path dest=Files.createTempDirectory("portable-check-");
+            try{ReleaseUpdater.extract(Path.of(portable),dest);check(Files.isRegularFile(dest.resolve("MabiTradeCalc.exe")),"실제 포터블 ZIP 검증");}
+            finally{try(var paths=Files.walk(dest)){for(Path path:paths.sorted(java.util.Comparator.reverseOrder()).toList())Files.deleteIfExists(path);}}
+        }
+    }
+    private static void makeZip(Path path,List<String> names)throws IOException{
+        try(var out=new java.util.zip.ZipOutputStream(Files.newOutputStream(path))){
+            for(String n:names){out.putNextEntry(new java.util.zip.ZipEntry(n));out.write(n.getBytes(StandardCharsets.UTF_8));out.closeEntry();}
+        }
+    }
     public static void main(String[] args) throws Exception {
+        testReleaseUpdater();
         List<TradeItem> items;
         try(InputStream in=AppTest.class.getResourceAsStream("/items.csv")){items=CSVDataProvider.load(in);}
         check(items.size()==24,"24 교역품");
+        Path updateState=Files.createTempFile("update-setting-",".properties");
+        try{
+            var st=new StateManager(items,updateState,Clock.systemUTC());
+            check(st.autoProgramUpdate(),"자동 다운로드 기본 ON");
+            st.setAutoProgramUpdate(false);st.save();
+            check(!new StateManager(items,updateState,Clock.systemUTC()).autoProgramUpdate(),"자동 다운로드 OFF 저장·복원");
+            check(!st.withItems(items).autoProgramUpdate(),"CSV 교체 시 자동 다운로드 설정 보존");
+        }finally{Files.deleteIfExists(updateState);}
+
         List<Image> appIcons = MainFrame.appIcons();
         List<Integer> iconSizes = List.of(16, 24, 32, 48, 64, 128, 256);
         check(appIcons.size() == iconSizes.size(), "창 아이콘 7종");
@@ -588,16 +658,17 @@ public final class AppTest {
                         Graphics2D g=img.createGraphics();panel.printAll(g);g.dispose();
                         try{ImageIO.write(img,"png",Path.of(System.getProperty("previewSummaryPath")).toFile());}catch(IOException e){throw new UncheckedIOException(e);}
                     }
-                    JButton syncBtn=descendants(panel,JButton.class).stream().filter(b->"manual-data-refresh".equals(b.getName())).findFirst().orElseThrow();
-                    check(syncBtn.isEnabled(),"수동 데이터 갱신 버튼 활성");
+                    JButton settings=descendants(panel,JButton.class).stream().filter(b->"settings-menu".equals(b.getName())).findFirst().orElseThrow();
+                    check(settings.isVisible(),"간단한 설정 버튼");
+                    JMenuItem syncBtn=descendants(panel.settingsMenu(),JMenuItem.class).stream().filter(b->"manual-data-refresh".equals(b.getName())).findFirst().orElseThrow();
+                    check(syncBtn.isEnabled(),"설정 메뉴의 수동 데이터 확인");
                     panel.setSyncing(true);check(!syncBtn.isEnabled(),"동시 갱신 차단");
                     panel.setSyncing(false);
                     int[] manualClicks={0};
                     MainPanel refreshPanel=new MainPanel(uiState,()->manualClicks[0]++);
                     try{
                         refreshPanel.setSize(620,560);layoutTree(refreshPanel);
-                        JButton refreshButton=descendants(refreshPanel,JButton.class).stream().filter(b->"manual-data-refresh".equals(b.getName())).findFirst().orElseThrow();
-                        check(refreshButton.getWidth()>=refreshButton.getPreferredSize().width,"최소 화면 갱신 버튼 잘림 방지");
+                        JMenuItem refreshButton=descendants(refreshPanel.settingsMenu(),JMenuItem.class).stream().filter(b->"manual-data-refresh".equals(b.getName())).findFirst().orElseThrow();
                         refreshButton.doClick();check(manualClicks[0]==1,"수동 갱신 실제 클릭 콜백");
                     }finally{refreshPanel.stop();}
                     JCheckBox skipBox=boxes.stream().filter(b->"exclude-low-tiers".equals(b.getName())).findFirst().orElseThrow();

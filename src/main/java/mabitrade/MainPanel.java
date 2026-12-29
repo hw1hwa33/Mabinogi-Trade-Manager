@@ -36,7 +36,12 @@ final class MainPanel extends JPanel {
     private final JLabel resetDate=Style.label("",12,false,Style.MUTED),
         saveStatus=Style.label("",12,false,Style.MUTED);
     private final JLabel dataNotice=Style.label("",12,false,Style.GOLD);
-    private final JButton syncButton=Style.button("데이터 갱신",false);
+    private final JButton settingsButton=Style.button("설정",false);
+    private final JPopupMenu settingsMenu=new JPopupMenu();
+    private final JMenuItem syncButton=new JMenuItem("교역 데이터 확인");
+    private final JMenuItem releaseButton=new JMenuItem("프로그램 업데이트 확인");
+    private final JCheckBoxMenuItem autoUpdate=new JCheckBoxMenuItem("새 버전 자동 다운로드");
+    private final JMenuItem releaseStatus=new JMenuItem("프로그램 업데이트 대기");
     private final JPanel pages=Style.panel(new CardLayout(),Style.BG);
     private final List<JButton> navButtons=new ArrayList<>();
     private final MaterialSummaryPanel summary;
@@ -44,14 +49,15 @@ final class MainPanel extends JPanel {
     private final String month;
 
     MainPanel(StateManager state) {this(state,()->{});}
-    MainPanel(StateManager state,Runnable syncAction) {
+    MainPanel(StateManager state,Runnable syncAction) {this(state,syncAction,()->{},()->{});}
+    MainPanel(StateManager state,Runnable syncAction,Runnable releaseAction,Runnable preferenceChanged) {
         super(new BorderLayout(0,8));this.state=state;
         month=state.items().stream().filter(i->i.tier()==6).findFirst().orElseThrow().rotationMonth();
         setBackground(Style.BG);setBorder(new EmptyBorder(14,20,12,20));
         JPanel top=Style.panel(new BorderLayout(0,8),Style.BG);
 
         title.add(headingTitle,BorderLayout.NORTH);
-        title.add(Style.label("Mabinogi Trade Manager v2.10  ·  "+month.replace("-",".")+" 교역 데이터",12,false,Style.MUTED),
+        title.add(Style.label("Mabinogi Trade Manager v"+ReleaseUpdater.VERSION+"  ·  "+month.replace("-",".")+" 교역 데이터",12,false,Style.MUTED),
                   BorderLayout.SOUTH);
         heading.add(title,BorderLayout.WEST);
 
@@ -117,12 +123,20 @@ final class MainPanel extends JPanel {
         dataNotice.setBorder(new EmptyBorder(3,3,0,3));
         JPanel dataRow=Style.panel(new BorderLayout(8,0),Style.BG);
         dataRow.add(dataNotice,BorderLayout.CENTER);
+        settingsButton.setName("settings-menu");
+        settingsButton.setFont(Style.font(12,true));
+        settingsButton.setToolTipText("데이터 및 프로그램 업데이트 설정");
         syncButton.setName("manual-data-refresh");
-        syncButton.setFont(Style.font(12,true));
-        syncButton.setPreferredSize(new Dimension(88,27));
-        syncButton.setToolTipText("GitHub에서 현재 교역 데이터 변경 여부 확인");
         syncButton.addActionListener(e->syncAction.run());
-        dataRow.add(syncButton,BorderLayout.EAST);
+        releaseButton.setName("program-update");
+        releaseButton.addActionListener(e->releaseAction.run());
+        autoUpdate.setSelected(state.autoProgramUpdate());
+        autoUpdate.addActionListener(e->{state.setAutoProgramUpdate(autoUpdate.isSelected());save();preferenceChanged.run();});
+        releaseStatus.setEnabled(false);
+        settingsMenu.add(syncButton);settingsMenu.addSeparator();settingsMenu.add(autoUpdate);settingsMenu.add(releaseButton);settingsMenu.add(releaseStatus);
+        settingsButton.setComponentPopupMenu(settingsMenu);
+        settingsButton.addActionListener(e->settingsMenu.show(settingsButton,Math.min(0,settingsButton.getWidth()-settingsMenu.getPreferredSize().width),settingsButton.getHeight()));
+        dataRow.add(settingsButton,BorderLayout.EAST);
         bottomTop.add(dataRow,BorderLayout.SOUTH);
         top.add(bottomTop,BorderLayout.SOUTH);add(top,BorderLayout.NORTH);
         add(pages,BorderLayout.CENTER);
@@ -198,7 +212,14 @@ final class MainPanel extends JPanel {
     }
     String currentPage(){return selectedPage;}
     void syncStatus(String status){syncStatus=status;refreshNotice();}
-    void setSyncing(boolean busy){syncButton.setEnabled(!busy);syncButton.setText(busy?"갱신 중…":"데이터 갱신");}
+    void setSyncing(boolean busy){syncButton.setEnabled(!busy);syncButton.setText(busy?"갱신 중…":"교역 데이터 확인");}
+    void releaseStatus(String status,boolean ready,boolean busy,boolean supported){
+        releaseStatus.setText(status);releaseButton.setText(ready?"새 버전 적용 및 재시작":"프로그램 업데이트 확인");
+        releaseButton.setEnabled(supported&&!busy);autoUpdate.setEnabled(supported&&!busy);
+        settingsButton.setText(ready?"설정 · 새 버전":"설정");
+        settingsButton.setToolTipText(status);
+    }
+    JPopupMenu settingsMenu(){return settingsMenu;}
     void selectPage(String page){
         selectedPage=page;
         ((CardLayout)pages.getLayout()).show(pages,page);
