@@ -6,7 +6,7 @@ $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $appName = 'MabiTradeCalc'
-$version = '2.9'
+$version = '2.10'
 $api = 'https://api.adoptium.net/v3/assets/latest/21/hotspot?architecture=x64&image_type=jdk&os=windows&vendor=eclipse'
 $payload = Join-Path $PSScriptRoot 'payload'
 $jar = Join-Path $payload 'Mabinogi-Trade-Manager.jar'

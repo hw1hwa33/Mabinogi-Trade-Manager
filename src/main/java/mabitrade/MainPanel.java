@@ -18,6 +18,7 @@ final class MainPanel extends JPanel {
     private final JPanel actions = Style.panel(new BorderLayout(6, 6), Style.BG);
     private final JPanel metrics = Style.panel(new GridLayout(1, 3, 10, 0), Style.BG);
     private final JLabel headingTitle = Style.label("물물교역 재료 계산기", 25, true, Style.INK);
+    private final JPanel planControls = Style.panel(new FlowLayout(FlowLayout.LEFT, 0, 0), Style.BG);
     private final JPanel actionButtons = Style.panel(new FlowLayout(FlowLayout.RIGHT, 7, 0), Style.BG);
     private final JPanel footer = Style.panel(new BorderLayout(12, 3), Style.BG);
     private final JLabel foot = Style.label("교환 1회 기준 재료량 × 설정 수량  ·  체크는 직접 초기화", 11, false, Style.MUTED);
@@ -48,7 +49,7 @@ final class MainPanel extends JPanel {
         JPanel top=Style.panel(new BorderLayout(0,8),Style.BG);
 
         title.add(headingTitle,BorderLayout.NORTH);
-        title.add(Style.label("Mabinogi Trade Manager  ·  "+month.replace("-",".")+" 교역 데이터",12,false,Style.MUTED),
+        title.add(Style.label("Mabinogi Trade Manager v2.10  ·  "+month.replace("-",".")+" 교역 데이터",12,false,Style.MUTED),
                   BorderLayout.SOUTH);
         heading.add(title,BorderLayout.WEST);
 
@@ -56,10 +57,10 @@ final class MainPanel extends JPanel {
         JButton deselect=Style.button("전체 제외",false);
          all.addActionListener(e->{state.setAllTargets(true);changed();});
         deselect.addActionListener(e->{
-            if(confirm("모든 교역품을 제외하고 주간 및 준비 체크를 지우시겠습니까?")){state.setAllTargets(false);changed();}
+            if(confirm(state.excludeLowTiers()?"현재 포함된 3~6티어를 제외하고 주간 및 준비 체크를 지우시겠습니까?\n1·2티어의 저장 상태는 유지됩니다.":"모든 교역품을 제외하고 주간 및 준비 체크를 지우시겠습니까?")){state.setAllTargets(false);changed();}
         });
         reset.addActionListener(e->{
-            if(confirm((state.planning()?"공동 준비":"주간")+" 확보 체크를 모두 초기화하시겠습니까?\n설정한 교환 수량은 유지됩니다.")){state.resetChecks();changed();}
+            if(confirm((state.planning()?"공동 준비":"주간")+" 확보 체크를 초기화하시겠습니까?\n설정한 교환 수량"+(state.excludeLowTiers()?"과 1·2티어의 저장 체크":"")+"은 유지됩니다.")){state.resetChecks();changed();}
         });
         actionButtons.add(all);actionButtons.add(deselect);actionButtons.add(reset);
         actions.add(actionButtons,BorderLayout.NORTH);
@@ -100,9 +101,17 @@ final class MainPanel extends JPanel {
         autoReset.setSelected(state.autoWeeklyReset());
         autoReset.setToolTipText("ON: 1주 × 1명 모드 체크만 매주 목요일 07:00 초기화. 준비 체크는 항상 유지.");
         autoReset.addActionListener(e->{state.setAutoWeeklyReset(autoReset.isSelected());changed();});
-        prep.add(autoReset);prep.add(prepHint);
+        prep.add(prepHint);
+        JCheckBox skipLow=Style.check("1·2티어 제외");
+        skipLow.setName("exclude-low-tiers");
+        skipLow.setSelected(state.excludeLowTiers());
+        skipLow.setToolTipText("ON: 1·2티어 교역품, 필요 재료와 체크를 계산에서 제외합니다. 기존 수량·확보 상태는 유지합니다.");
+        skipLow.addActionListener(e->{state.setExcludeLowTiers(skipLow.isSelected());changed();});
+        JPanel optionRow=Style.panel(new FlowLayout(FlowLayout.LEFT,8,0),Style.BG);
+        optionRow.add(autoReset);optionRow.add(skipLow);
+        planControls.add(prep);planControls.add(optionRow);
         prepWeeks.addChangeListener(e->{state.setPreparationWeeks((Integer)prepWeeks.getValue());changed();});
-        bottomTop.add(prep,BorderLayout.CENTER);
+        bottomTop.add(planControls,BorderLayout.CENTER);
         dataNotice.setBorder(new EmptyBorder(3,3,0,3));bottomTop.add(dataNotice,BorderLayout.SOUTH);
         top.add(bottomTop,BorderLayout.SOUTH);add(top,BorderLayout.NORTH);
         add(pages,BorderLayout.CENTER);
@@ -157,6 +166,7 @@ final class MainPanel extends JPanel {
             footer.add(credit, BorderLayout.EAST);
             footer.add(foot, compact ? BorderLayout.SOUTH : BorderLayout.CENTER);
             summary.setCompact(compact);
+            planControls.setLayout(compact ? new BoxLayout(planControls,BoxLayout.Y_AXIS) : new FlowLayout(FlowLayout.LEFT,0,0));
         }
         super.doLayout();
     }

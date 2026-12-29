@@ -298,6 +298,43 @@ public final class AppTest {
             check(migrated.target(changedNew)==changedNew.weeklyLimit()&&!migrated.checked(changedNew,changedNew.materials().get(0)),"변경 품목 초기화");
             check(new StateManager(update.items(),dir.resolve("migration.properties"),Clock.fixed(january,ZoneOffset.UTC)).target(first)==2,"갱신 후 상태 저장");
 
+            // Temporarily excluding low-tier items must not erase their independent weekly or preparation state.
+            StateManager skip=new StateManager(items,dir.resolve("skip.properties"),Clock.fixed(Instant.parse("2026-12-27T04:00:00Z"),ZoneOffset.UTC));
+            TradeItem low=items.stream().filter(i->i.tier()==1).findFirst().orElseThrow();
+            TradeItem high=items.stream().filter(i->i.tier()==3).findFirst().orElseThrow();
+            var lm=low.materials().get(0); var hm=high.materials().get(0);
+            check(!skip.excludeLowTiers(),"기존 사용자 저티어 제외 기본 OFF");
+            skip.setTarget(low,20);
+            skip.setChecked(low,lm,true);
+            skip.setChecked(high,hm,true);
+            skip.setExcludeLowTiers(true);
+            check(skip.exchangeTotal()==93&&skip.totalLines()==items.stream().filter(i->i.tier()>2).mapToInt(i->i.materials().size()).sum(),"1~2티어 제외 전체 교환·진행 항목");
+            check(skip.target(low)==20&&skip.plannedExchange(low)==0&&skip.required(low,lm)==0&&!skip.checked(low,lm),"저티어 원수량 보존 및 계산 제외");
+            check(skip.materialSources(lm.name()).isEmpty()&&skip.totals().stream().noneMatch(m->m.name().equals(lm.name())),"전체재료 및 역탐색 제외");
+            skip.setChecked(low,lm,false);
+            skip.resetChecks();check(!skip.checked(high,hm),"현재 포함 티어 주간 체크 초기화");
+            skip.setAllTargets(true);
+            check(skip.target(low)==20,"전체 최대 수량은 숨겨진 티어에 영향 없음");
+            skip.setExcludeLowTiers(false);check(skip.checked(low,lm)&&skip.target(low)==20,"OFF 시 기존 주간 수량·체크 복원");
+            skip.setPreparationWeeks(26);skip.setPreparationPeople(4);
+            skip.setChecked(low,lm,true);skip.setChecked(high,hm,true);
+            skip.setExcludeLowTiers(true);
+            check(skip.exchangeTotal()==(84*26+9)*4&&skip.required(low,lm)==0,"26주 4명 저티어 제외");
+            skip.setAllTargets(false);check(skip.target(low)==20&&skip.target(high)==0,"일괄 제외 숨겨진 티어 수량 보존");
+            skip.setAllTargets(true);skip.resetChecks();
+            skip.save();
+            StateManager skippedReloaded=new StateManager(items,dir.resolve("skip.properties"),Clock.fixed(Instant.parse("2026-12-27T04:00:00Z"),ZoneOffset.UTC));
+            check(skippedReloaded.excludeLowTiers()&&skippedReloaded.exchangeTotal()==(84*26+9)*4,"제외 옵션 재시작 저장");
+            StateManager skippedUpdated=skippedReloaded.withItems(items);
+            check(skippedUpdated.excludeLowTiers()&&skippedUpdated.target(low)==20,"데이터 갱신 후 옵션과 원수량 유지");
+            skippedUpdated.setExcludeLowTiers(false);
+            check(skippedUpdated.checked(low,lm)&&!skippedUpdated.checked(high,hm),"준비 체크 보존 및 포함 티어 초기화");
+            skippedUpdated.setPreparationWeeks(1);skippedUpdated.setPreparationPeople(1);
+            check(skippedUpdated.checked(low,lm),"주간과 준비 체크 모두 유지");
+            skippedUpdated.setExcludeLowTiers(true);skippedUpdated.setAutoWeeklyReset(true);skippedUpdated.save();
+            StateManager nextSkip=new StateManager(items,dir.resolve("skip.properties"),Clock.fixed(Instant.parse("2026-12-31T04:00:00Z"),ZoneOffset.UTC));
+            nextSkip.setExcludeLowTiers(false);
+            check(!nextSkip.checked(low,lm),"주간 자동 초기화 설정은 숨김 여부와 독립");
             // Build the actual Swing content on the EDT in headless mode and exercise controls.
             SwingUtilities.invokeAndWait(()->{
                 Style.install();
@@ -314,7 +351,7 @@ public final class AppTest {
                     List<JLabel> imageLabels=descendants(panel,JLabel.class).stream().filter(l->"trade-icon".equals(l.getName())).toList();
                     check(imageLabels.size()==24&&imageLabels.stream().allMatch(l->l.getIcon()!=null&&l.getIcon().getIconWidth()==46),"24개 교역품 카드에 이미지 표시");
                     List<JCheckBox> boxes=descendants(panel,JCheckBox.class);
-                    check(boxes.size()==59,"24종의 57 재료 체크 + 재료 필터 + 자동 초기화");
+                    check(boxes.size()==60,"24종의 57 재료 체크 + 재료 필터 + 자동 초기화 + 저티어 제외");
                     JCheckBox auto=boxes.stream().filter(b->"auto-weekly-reset".equals(b.getName())).findFirst().orElseThrow();
                     check(!auto.isSelected()&&!uiState.autoWeeklyReset(),"기본 자동 초기화 OFF");
                     auto.doClick();check(uiState.autoWeeklyReset(),"자동 초기화 ON UI");
@@ -491,6 +528,33 @@ public final class AppTest {
                         Graphics2D g=img.createGraphics();panel.printAll(g);g.dispose();
                         try{ImageIO.write(img,"png",Path.of(System.getProperty("previewSummaryPath")).toFile());}catch(IOException e){throw new UncheckedIOException(e);}
                     }
+                    JCheckBox skipBox=boxes.stream().filter(b->"exclude-low-tiers".equals(b.getName())).findFirst().orElseThrow();
+                    check(!skipBox.isSelected(),"통합 저티어 옵션 초기값 OFF");
+                    uiState.setChecked(items.get(0),items.get(0).materials().get(0),true);
+                    panel.refresh();skipBox.doClick();layoutTree(panel);
+                    check(uiState.excludeLowTiers()&&uiState.exchangeTotal()==93,"UI 통합 토글 ON");
+                    check(table.getRowCount()==40&&summaryPanel.remainingText().indexOf("새우 조련 미끼")==-1,"전체 재료 표 및 복사에서 제외");
+                    for(String region:CSVDataProvider.REGIONS) {
+                        panel.selectPage(region);layoutTree(panel);
+                        check(imageLabels.stream().filter(l->visibleWithin(l,panel)).count()==4,"교역소별 3~6티어 표시");
+                        JPanel grid=descendants(panel,JPanel.class).stream().filter(g->"trade-grid".equals(g.getName())&&visibleWithin(g,panel)).findFirst().orElseThrow();
+                        List<Component> visibleCards=java.util.Arrays.stream(grid.getComponents()).filter(c->"trade-card".equals(c.getName())&&c.isVisible()).toList();
+                        check(visibleCards.size()==4&&((GridBagLayout)grid.getLayout()).getConstraints(visibleCards.get(0)).gridy==0,"빈 행 없이 상단부터 표시");
+                    }
+                    firstNav.doClick();panel.setSize(1140,860);layoutTree(panel);
+                    renderPreview(panel,"previewSkipPath");
+                    panel.setSize(620,560);layoutTree(panel);
+                    check(skipBox.getWidth()>=skipBox.getPreferredSize().width&&skipBox.getY()+skipBox.getHeight()<=skipBox.getParent().getHeight(),"최소 화면 제외 체크박스 잘림 없음");
+                    renderPreview(panel,"previewSkipCompactPath");
+                    summary.doClick();layoutTree(panel);renderPreview(panel,"previewSkipSummaryPath");
+                    weeks.setValue(26);people.setValue(4);layoutTree(panel);
+                    check(uiState.exchangeTotal()==(84*26+9)*4&&table.getRowCount()==40,"공동 준비 화면에 제외 연동");
+                    skipBox.doClick();layoutTree(panel);
+                    check(table.getRowCount()==56&&uiState.checked(items.get(0),items.get(0).materials().get(0))==false,"공동 준비 확보량 부족 상태 복원");
+                    people.setValue(1);weeks.setValue(1);
+                    check(uiState.checked(items.get(0),items.get(0).materials().get(0))&&uiState.exchangeTotal()==253,"주간 상태 및 전체 수량 복귀");
+                    firstNav.doClick();layoutTree(panel);
+                    check(imageLabels.stream().filter(l->visibleWithin(l,panel)).count()==6,"저티어 카드 재표시");
                 }finally{panel.stop();}
             });
         } finally {
