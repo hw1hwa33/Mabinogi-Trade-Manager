@@ -34,7 +34,7 @@ public final class AppTest {
         Path tmp=Files.createTempDirectory("release-test-");
         try{
             Path zip=tmp.resolve("good.zip");
-            List<String> entries=List.of("MabiTradeCalc.exe","app/Mabinogi-Trade-Manager.jar","app/MabiTradeCalc.cfg","runtime/bin/java.exe","runtime/lib/modules","README.txt");
+            List<String> entries=List.of("MabiTradeCalc.exe","app/Mabinogi-Trade-Manager.jar","app/MabiTradeCalc.cfg","runtime/bin/java.exe","runtime/lib/modules","README.txt","preview-summary.png");
             makeZip(zip,entries);
             String real=java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(zip)));
             var valid=new ReleaseUpdater.Release("2.11",parsed.url(),Files.size(zip),real);

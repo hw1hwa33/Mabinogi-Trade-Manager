@@ -76,6 +76,6 @@ region,tier,trade_item,weekly_limit,material,quantity_per_exchange,weekly_requir
 ## 검증
 
 - 정식 배포판 v2.9: Windows 축소 Java 런타임에서 회귀 검증 489개 통과.
-- v2.10 검토 브랜치: Linux Java 21 환경에서 회귀 검증 585개 및 실제 이전 릴리즈 JSON·ZIP 검증 2개 통과. 원격 CSV의 ETag와 조건부 304 응답을 확인했습니다. 추가된 1·2티어 제외 옵션은 기존 수량·확보 상태를 보존하며 전체 집계·복사 및 준비 계획에 반영됩니다. Windows 실행 검증과 정식 릴리즈는 별도 진행합니다.
+- v2.10 검토 브랜치: Linux Java 21 환경에서 회귀 검증 585개 및 실제 이전 릴리즈 JSON·ZIP 검증 2개 통과. 원격 CSV의 ETag와 조건부 304 응답을 확인했습니다. 추가된 1·2티어 제외 옵션은 기존 수량·확보 상태를 보존하며 전체 집계·복사 및 준비 계획에 반영됩니다. Windows 축소 Java 런타임에서 585개 회귀 검증과 실제 업데이트 ZIP 검사 1개를 통과했습니다. GitHub 정식 릴리즈 실제 조회·다운로드·SHA-256·캐시를 검증했고, 별도 테스트용 폴더에서 업데이트 교체 후 EXE 창 재실행과 사용자 파일 보존을 확인했습니다. 정식 릴리즈는 별도 진행합니다.
 
 변경된 기능은 [Releases](https://github.com/hw1hwa33/Mabinogi-Trade-Manager/releases)에서 배포판별로 확인할 수 있습니다.

@@ -15,7 +15,7 @@ final class ReleaseUpdater {
     static final String REPO = "https://github.com/hw1hwa33/Mabinogi-Trade-Manager";
     static final URI LATEST = URI.create("https://api.github.com/repos/hw1hwa33/Mabinogi-Trade-Manager/releases/latest");
     static final long LIMIT = 200L*1024*1024, UNPACK_LIMIT=600L*1024*1024;
-    static final Set<String> MANAGED=Set.of("MabiTradeCalc.exe","app","runtime","README.txt","runtime-provenance.json","preview.png","preview-plan.png","preview-group-compact.png");
+    static final Set<String> MANAGED=Set.of("MabiTradeCalc.exe","app","runtime","README.txt","runtime-provenance.json","preview.png","preview-plan.png","preview-group-compact.png","preview-summary.png");
     record Release(String version, URI url, long size, String digest) {}
     static Path installRoot() {
         try {
